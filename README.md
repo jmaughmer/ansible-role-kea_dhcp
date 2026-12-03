@@ -312,6 +312,8 @@ The daemons listen on `kea_api_host` (default `127.0.0.1`):
 | `kea-dhcp6` | `kea_api_dhcp6_port` | `8006` |
 | `kea-dhcp-ddns` | `kea_api_ddns_port` | `8053` |
 
+Kea binds one address per HTTP listener, so the two wildcards differ. `0.0.0.0` is all IPv4 addresses and accepts IPv4 only; `'::'` is the IPv6 wildcard and, with the RHEL-default `net.ipv6.bindv6only = 0`, that socket takes IPv4 clients too (they appear as `::ffff:10.0.0.5`). So `kea_api_host: '::'` is the single-socket way to serve both families — check `ss -ltn 'sport = :8004'` shows `[::]:8004`, since a hardened host with `bindv6only = 1` binds IPv6 only, and on older Kea the Control Agent's IPv6 is worth verifying the same way. Either wildcard counts as network-reachable: `kea_api_users` is required and firewalld opens the API ports to the zone, so HTTPS and TLS client certificates (`kea_api_tls_cert_required`) are the natural pairing. The role's own API calls and the phpIPAM sync's default URLs use the loopback instead: `127.0.0.1` for `0.0.0.0`, `[::1]` for `'::'`.
+
 Authentication, TLS and the firewall rules are the same in every mode. A daemon accepts and ignores the `service` parameter, so a client that sends `"service": ["dhcp4"]` only needs its URL changed when moving off kea-ctrl-agent. Each daemon still has its local UNIX control socket too. By default the role loads the `lease_cmds`, `host_cmds` and `stat_cmds` hooks.
 
 ```yaml
