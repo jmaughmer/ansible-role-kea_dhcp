@@ -578,6 +578,21 @@ kea_dhcp4_subnets:
       - { name: tftp-server-name, data: 10.0.0.10 }
 ```
 
+DHCPv6 has no option 150, and Kea's DHCPv6 server has no built-in TFTP option (its standard `tftp-servers` is a DOCSIS sub-option for cable modems, and `bootfile-url` (59) is for netboot clients, not phones). Cisco phones look for the TFTP server list in the *TFTP Server Addresses* sub-option (type 1) inside the Vendor-Specific Information option (option 17, enterprise number 9 = Cisco), the way CUCM recommends for IPv6, so define the sub-option once in Kea's `vendor-9` space and send it with the outer vendor option on the voice subnet:
+
+```yaml
+kea_dhcp6_option_def:
+  - { name: cisco-tftp, code: 1, type: ipv6-address, array: true, space: vendor-9 }
+kea_dhcp6_subnets:
+  - id: 20
+    subnet: "2001:db8:20::/64"                        # the same voice VLAN as above
+    option-data:
+      - { name: cisco-tftp, space: vendor-9, data: "2001:db8::10, 2001:db8::11" }
+      - { name: vendor-opts, data: "9" }              # option 17, carrying enterprise 9
+```
+
+Kea sends option 17 only to clients that ask for it; phones do request it in their Option Request Option, but add `always-send: true` to both entries if a model does not (a packet capture of the phone's SOLICIT/RENEW shows it). A CUCM-registered phone learns everything else from the configuration file it fetches over TFTP, so `dns-servers`, `sntp-servers` and the search list cover the rest; a SIP phone without CUCM can instead point at its call servers with the standard `sip-server-addr` (22) / `sip-server-dns` (21) options.
+
 Phones learn the voice VLAN from CDP or LLDP on the switch, not from DHCP, so a separate voice subnet keeps these options, the DNS suffix and longer lease times to phones only.
 
 ## Firewall
