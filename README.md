@@ -697,7 +697,7 @@ See [CHANGELOG.md](CHANGELOG.md) for changes that need action when upgrading the
 
 Tests run on the Proxmox test lab. `molecule test` converges two real KVM VMs cloned from the
 lab's fleet onto its isolated labnet network — EL9 and EL10 side by side, SELinux enforcing and
-firewalld running — and covers DHCPv4/v6, DDNS, PXE, the control API, run-time reservations,
+firewalld managed when present — and covers DHCPv4/v6, DDNS, PXE, the control API, run-time reservations,
 logging, kernel sysctl tuning and the port check, converging a second time to prove idempotence
 before `verify.yml` checks every daemon, the API answers, the configuration, the sysctl tuning
 file and the fapolicyd trust file. The

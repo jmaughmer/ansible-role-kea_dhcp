@@ -2,7 +2,7 @@
 # Tests run on the Proxmox test lab: two real KVM VMs cloned from the lab
 # fleet onto the isolated labnet network, EL9 and EL10 side by side
 # (LAB_TEMPLATE_EL9/LAB_TEMPLATE_EL10 pick the templates), with SELinux
-# enforcing and firewalld running — the paths containers never could.
+# enforcing — the paths containers never could.
 # converge.yml and verify.yml are the repo's own and need nothing lab-aware:
 # the playbooks run on every host in the play.
 #
