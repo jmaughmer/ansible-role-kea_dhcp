@@ -42,17 +42,25 @@
   loop_control:
     label: "{{ __kea_tls_names[item] }}"
 
-- name: Create the TLS directories
+- name: Create the Kea TLS directory
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ __kea_tls_dir }}"
     state: directory
     owner: root
     group: "{{ __kea_group }}"
     mode: "0750"
+
+# Custom cert/key paths may live in shared system directories (/etc/pki/...).
+# Create them when missing, but leave an existing directory's owner and mode
+# alone so other daemons keep access.
+- name: Ensure custom TLS parent directories exist  # noqa: risky-file-permissions - existing dirs keep their own mode
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
   loop: >-
-    {{ ([__kea_tls_dir]
-        + __kea_tls_uses | map(attribute='cert') | map('dirname') | list
-        + __kea_tls_uses | map(attribute='key') | map('dirname') | list) | unique }}
+    {{ (__kea_tls_uses | map(attribute='cert') | map('dirname') | list
+        + __kea_tls_uses | map(attribute='key') | map('dirname') | list) | unique
+       | reject('equalto', __kea_tls_dir) | list }}
 
 - name: Install the certificates
   ansible.builtin.copy:

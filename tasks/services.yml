@@ -9,6 +9,10 @@
     enabled: true
   loop: "{{ __kea_enabled_services }}"
 
+- name: Gather service facts if not already collected
+  ansible.builtin.service_facts:
+  when: ansible_facts.services is not defined
+
 - name: Disable Kea services that are not wanted
   ansible.builtin.systemd_service:
     name: "{{ item }}"
@@ -24,3 +28,12 @@
     enabled: true
     daemon_reload: true
   when: kea_phpipam_sync_enabled | bool
+
+- name: Disable the phpIPAM sync timer when not wanted
+  ansible.builtin.systemd_service:
+    name: kea-phpipam-sync.timer
+    state: stopped
+    enabled: false
+  when:
+    - not (kea_phpipam_sync_enabled | bool)
+    - (ansible_facts.services | default({}))['kea-phpipam-sync.timer'] is defined

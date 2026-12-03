@@ -14,12 +14,12 @@ Features:
 - Logging options: file, syslog or stdout, with severity, rotation, extra loggers and forensic lease logging.
 - SELinux port and file labeling, a fapolicyd trust file for non-RPM files, and FIPS checks (TSIG algorithms, crypto policy for AD Kerberos).
 - Configuration changes are applied with a reload, so Kea keeps its leases in memory and HA keeps its state. Only package, systemd and certificate changes restart Kea.
-- Molecule tests on the Proxmox test lab's VMs (EL9 and EL10, SELinux enforcing): DHCPv4/v6, DDNS, PXE, the control API, reservations, logging and the fapolicyd trust file; see **Testing**.
+- Molecule tests on the Proxmox test lab's VMs (EL9 and EL10, SELinux enforcing): DHCPv4/v6, DDNS, PXE, the control API, reservations, logging, kernel sysctl tuning and the fapolicyd trust file; see **Testing**.
 
 ## Requirements
 
 - Ansible core 2.15 or newer. RHEL 8 targets need ansible-core 2.16 or older on the controller, because 2.17+ no longer supports EL8's Python 3.6, which is where the dnf bindings live. Both 2.15 and 2.16 are end-of-life upstream, so keep a separate, pinned controller environment for EL8 hosts and use a supported release for the rest.
-- Collections from `requirements.yml`: `ansible.posix` and `community.general`.
+- Collections from `requirements.yml`: `ansible.posix`, `community.general`, and `community.crypto` (required when using `ssl_certificates`).
 - Managed hosts need access to the package repositories: ISC's Cloudsmith repository by default (or a local mirror), plus EPEL, which provides `log4cplus` for the ISC packages. The role enables EPEL unless `kea_epel_manage: false`. With `kea_install_source: distro` on EL10, everything comes from AppStream and EPEL is not needed.
 
 ```bash
@@ -31,7 +31,7 @@ ansible-galaxy collection install -r requirements.yml
 | `kea_install_source` | Repository | Notes |
 |---|---|---|
 | `isc` (default) | ISC Cloudsmith, `kea_isc_repo_series: "3-0"` | Kea 3.x. From 3.0, every hook (HA, host_cmds, GSS-TSIG, legal log) is open source and ships in `isc-kea-hooks`. |
-| `distro` | EPEL (EL8/9), AppStream (EL10) | EL10: AppStream's Kea 3.0, with every hook in `kea-hooks`. EL8/EL9: EPEL's Kea 1.8 / 2.6, without `host_cmds`, GSS-TSIG or ping check, so set `kea_hook_host_cmds: false`, and the API stays on kea-ctrl-agent. |
+| `distro` | EPEL (EL8/9), AppStream (EL10) | EL10: AppStream's Kea 3.0, with every hook in `kea-hooks`. EL8/EL9: EPEL's Kea 1.8 / 2.6, without `host_cmds`, GSS-TSIG or ping check, so set `kea_hook_host_cmds: false`, and the API stays on kea-ctrl-agent. On EL8's Kea 1.8 the tuning and API features that need newer Kea are left out of the configuration or rejected: the reservation lookups `kea_reservations_global` / `_in_subnet` / `_out_of_pool` need 1.9.1, `kea_cache_threshold` needs 1.9.4, `kea_parked_packet_limit` needs 2.1.1 and `kea_early_global_reservations_lookup` needs 2.1.4; API and HA password files (`kea_api_users`, `kea_ha_basic_auth_user`) need 1.9.0, and TLS for the API or HA (`kea_api_tls_enabled`, `kea_ha_tls_enabled`) needs 2.0 or newer. |
 
 If you mirror the repository (Satellite, Pulp, Artifactory), set `kea_manage_repo: false`.
 
@@ -396,7 +396,7 @@ The sync uses the dhcp4 and dhcp6 API URLs that match `kea_api_mode`. Set `kea_p
 
   A refused subnet is logged, makes the run fail (visible with `systemctl status kea-phpipam-sync`), and leaves Kea unchanged.
 
-Run it by hand with `kea-phpipam-sync --dry-run -v`.
+Run it by hand as root with `/usr/local/libexec/kea-phpipam-sync --dry-run -v`.
 
 ## Performance tuning
 
@@ -681,8 +681,9 @@ See [CHANGELOG.md](CHANGELOG.md) for changes that need action when upgrading the
 Tests run on the Proxmox test lab. `molecule test` converges two real KVM VMs cloned from the
 lab's fleet onto its isolated labnet network — EL9 and EL10 side by side, SELinux enforcing and
 firewalld running — and covers DHCPv4/v6, DDNS, PXE, the control API, run-time reservations,
-logging and the port check, converging a second time to prove idempotence before `verify.yml`
-checks every daemon, the API answers, the configuration and the fapolicyd trust file. The
+logging, kernel sysctl tuning and the port check, converging a second time to prove idempotence
+before `verify.yml` checks every daemon, the API answers, the configuration, the sysctl tuning
+file and the fapolicyd trust file. The
 sequence is destroy → syntax → create → prepare → converge → idempotence → verify → destroy.
 
 Tests run on the lab's molecule control machine: `molecule`, `molecule-proxmox` and the role's

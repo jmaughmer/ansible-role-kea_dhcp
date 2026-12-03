@@ -17,8 +17,10 @@ kea_manage_repo: true
 kea_isc_repo_file_url: >-
   https://dl.cloudsmith.io/public/isc/kea-{{ kea_isc_repo_series }}/config.rpm.txt?distro=el&codename={{ ansible_facts['distribution_major_version'] }}
 # EPEL provides log4cplus (needed by ISC packages) and Kea itself on EL8/EL9.
-# Set to false only if EPEL (or a mirror of it) is already configured.
-kea_epel_manage: true
+# Default: true with the isc source or on EL8/EL9; distro Kea on EL10 comes
+# from AppStream alone and needs no EPEL. Set to false only if EPEL (or a
+# mirror of it) is already configured.
+kea_epel_manage: "{{ kea_install_source == 'isc' or (ansible_facts['distribution_major_version'] | int) < 10 }}"
 
 # Package state: present or latest.
 kea_package_state: present
@@ -626,7 +628,7 @@ kea_krb5_kdcs: []
 kea_firewalld_manage: true
 kea_firewalld_zone: public
 # Open the API ports to the whole zone (for remote API clients).
-kea_firewalld_open_api: "{{ kea_api_host not in ['127.0.0.1', '::1', 'localhost'] }}"
+kea_firewalld_open_api: "{{ not (__kea_api_is_loopback | bool) }}"
 # Accept HA traffic only from the addresses in kea_ha_peers (rich rules),
 # rather than opening the HA ports to the whole zone.
 kea_firewalld_ha_restrict_to_peers: true

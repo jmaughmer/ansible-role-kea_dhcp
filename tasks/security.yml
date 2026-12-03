@@ -54,6 +54,7 @@
       ansible.builtin.command: semanage port -l
       register: __kea_semanage_ports
       changed_when: false
+      failed_when: __kea_semanage_ports.rc != 0 and not ansible_check_mode
       check_mode: false
 
     - name: List local SELinux customisations
@@ -63,6 +64,7 @@
         - semanage permissive -l
       register: __kea_semanage_local
       changed_when: false
+      failed_when: __kea_semanage_local.rc != 0 and not ansible_check_mode
       check_mode: false
 
     # RHEL's targeted policy has no Kea module: the binaries are bin_t and
@@ -80,7 +82,7 @@
         __kea_selinux_confined: "{{ (__kea_exec_label.stdout | default('')) is search(':kea[a-z0-9_]*_exec_t:') }}"
         __kea_selinux_port_type: >-
           {{ kea_selinux_port_type if kea_selinux_port_type | length > 0 else
-             (__kea_semanage_ports.stdout_lines | map('split') | select | map('first')
+             (__kea_semanage_ports.stdout_lines | default([]) | map('split') | select | map('first')
               | select('match', '^kea.*_port_t$') | first | default('')) }}
 
     - name: Report that Kea runs unconfined
@@ -119,8 +121,9 @@
       loop_control:
         label: "{{ item.path }}"
       when:
+        - not ansible_check_mode
         - item.path != item.default
-        - item.path not in __kea_semanage_local.results[0].stdout
+        - (__kea_semanage_local.results[0].stdout_lines | default([]) | select('match', '^' ~ (item.path | regex_escape) ~ '(\s|=)') | list | length) == 0
       changed_when: true
       notify: Restart kea
 
@@ -144,13 +147,15 @@
         label: "{{ item.target }}"
 
     - name: Restore file contexts on Kea paths
-      ansible.builtin.command: >-
-        restorecon -R -v {{ __kea_selinux_paths | join(' ') }}
+      ansible.builtin.command:
+        argv: "{{ ['restorecon', '-R', '-v'] + __kea_selinux_paths }}"
       register: __kea_restorecon
       changed_when: __kea_restorecon.stdout | length > 0
       when: kea_selinux_restore_contexts | bool
       vars:
-        __kea_selinux_paths: "{{ [kea_config_dir, kea_lib_dir, kea_log_dir] | unique }}"
+        __kea_selinux_paths: >-
+          {{ ([kea_config_dir, kea_lib_dir, kea_log_dir]
+              + ([kea_ddns_gss_tsig_keytab_path] if kea_ddns_enabled | bool and kea_ddns_gss_tsig_enabled | bool else [])) | unique }}
 
     - name: Set SELinux booleans
       ansible.posix.seboolean:
@@ -173,7 +178,8 @@
         semanage permissive {{ '-a' if kea_selinux_permissive_domain | bool else '-d' }} {{ kea_selinux_domain }}
       changed_when: true
       when:
+        - not ansible_check_mode
         - __kea_selinux_confined | bool
         - >-
           (kea_selinux_permissive_domain | bool) !=
-          (kea_selinux_domain in __kea_semanage_local.results[1].stdout.split())
+          (kea_selinux_domain in (__kea_semanage_local.results[1].stdout | default('')).split())

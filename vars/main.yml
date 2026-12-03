@@ -111,6 +111,10 @@ __kea_api_ports: >-
      if __kea_api_daemon | default(false) | bool
      else ([kea_ctrl_agent_port | string] if __kea_ctrl_agent_active | default(false) | bool else []) }}
 
+# True when kea_api_host is a loopback address. Shared by the assertions and
+# the firewall default, so every 127.x address is treated as loopback alike.
+__kea_api_is_loopback: "{{ kea_api_host is match('^(127\\.|::1$|localhost$)') }}"
+
 # Local URL of the API for each service.
 __kea_api_client_host: >-
   {{ '127.0.0.1' if kea_api_host in ['0.0.0.0', ''] else ('::1' if kea_api_host == '::' else kea_api_host) }}

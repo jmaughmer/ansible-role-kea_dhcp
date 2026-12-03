@@ -59,6 +59,8 @@
   - `distro` (AppStream Kea on EL10)
 
   The `ha` scenario now runs HA over HTTPS behind firewalld.
+- Validation that fails bad input before anything is changed: `kea_api_users` entries need a safe `user` and a non-empty `password`; `kea_krb5_realm` is required when `kea_krb5_manage` is true; at least one of `kea_dhcp4_enabled`, `kea_dhcp6_enabled`, `kea_ddns_enabled` must be on; HA peer addresses must be IPs when `kea_firewalld_ha_restrict_to_peers` restricts the rich rules; `kea_hook_host_cmds` and `kea_ddns_gss_tsig_enabled` are rejected with `kea_install_source: distro` on EL8/EL9; `kea_phpipam_api_urls` must cover every family in `kea_phpipam_subnet_map`; password files (Kea 1.9.0) and API or HA TLS (Kea 2.0) are rejected when the detected Kea is older.
+- The `default` scenario runs `kea_sysctl_manage: true` (the role's default), and `verify.yml` asserts the values in `/etc/sysctl.d/90-kea.conf`.
 
 ### Fixed
 
@@ -68,3 +70,15 @@
 - HA without a dedicated listener used `http://` peer URLs even when kea-ctrl-agent served HTTPS.
 - The phpIPAM sync could not reach a Kea API that requires client certificates, or one whose certificate comes from a private CA.
 - The README wrongly said that no passwords appear in the Kea configuration, and that AppStream's Kea on EL10 lacks `host_cmds` and GSS-TSIG.
+- `kea_install_source: distro` failed `kea-dhcp4 -t` / `kea-dhcp6 -t` on EL8: the templates now write `cache-threshold`, `parked-packet-limit`, `early-global-reservations-lookup` and the `reservations-*` lookups only when the detected Kea knows them (EPEL's Kea 1.8 knows none).
+- `kea-admin` took the database password with `-p` on its command line, where any local user can read it from `/proc/<pid>/cmdline`. It now comes through `MYSQL_PWD` / `PGPASSWORD`, and the `include_tasks` loop over the databases is `no_log` too.
+- `--check` failed where `kea_db_init: true` ran the schema tasks, where Kea was not installed yet, and where `semanage` was not installed yet: the read-only queries now run outside check mode, the changing tasks and the `semanage` edits are skipped in check mode, and the results that depend on them default instead of crashing.
+- A DDNS-only host (`kea_dhcp4_enabled: false`, `kea_dhcp6_enabled: false`) failed version detection; it now asks `kea-dhcp-ddns`.
+- The phpIPAM sync exited 0 when Kea refused a `reservation-add` or `reservation-del`, hiding drift from systemd. It now counts those errors, says so in its log and exits 1. A subnet family without an API URL now logs a clear error instead of an unhandled `KeyError`.
+- Turning `kea_phpipam_sync_enabled` off left `kea-phpipam-sync.timer` running and enabled; it is now stopped and disabled.
+- A run tagged `kea_install,kea_service` (without `kea_firewall`) never gathered service facts, so Kea units no longer wanted kept running and enabled.
+- Certificates or CAs placed under a shared directory, e.g. `/etc/pki/tls/certs`, had that directory's group taken to the Kea group and its mode cut to `0750`. Only Kea's own `<kea_config_dir>/tls` is managed now; other directories are created when missing and otherwise left alone.
+- `epel-release` on RHEL was installed with `disable_gpg_check`. The Fedora EPEL GPG key for the target release is imported first, and the RPM is checked.
+- A local SELinux file-context rule for a path that merely starts with a Kea directory (`/etc/kea-backup` hiding `/etc/kea`) skipped the equivalence rule; the check is anchored to the whole path now. `restorecon` and `firewall-cmd` get their arguments as a list, so paths and zone names need no quoting, and a GSS-TSIG keytab outside `kea_config_dir` is relabelled too.
+- An alternate loopback `kea_api_host` (`127.0.0.2`, …) counted as loopback for the API's authentication check but not for the firewall. One shared check decides both now.
+- The README listed the wrong collections (`community.crypto` missing, `requirements.yml` still carried the unused `containers.podman`) and had operators run `kea-phpipam-sync` by a name that is not on `$PATH`; it is at `/usr/local/libexec/kea-phpipam-sync`. `kea_epel_manage` now defaults to true only with the `isc` source or on EL8/EL9; AppStream Kea on EL10 needs no EPEL.

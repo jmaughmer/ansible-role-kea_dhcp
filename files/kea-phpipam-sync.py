@@ -80,6 +80,8 @@ class Kea:
                                cfg.get("kea_api_cert_file", ""), cfg.get("kea_api_key_file", ""))
 
     def command(self, service, command, arguments):
+        if service not in self.urls:
+            raise RuntimeError(f"No Kea API URL configured for service '{service}'")
         # The daemons ignore "service"; kea-ctrl-agent needs it.
         payload = {"command": command, "service": [service], "arguments": arguments}
         answer = http_json(self.urls[service], payload, self.headers, self.ctx)
@@ -157,7 +159,7 @@ def sync_subnet(kea, cfg, mapping, dry_run):
     wanted = desired_reservations(cfg, mapping)
     current = {normalise_mac(h.get("hw-address")): h
                for h in kea.reservations(service, subnet_id) if h.get("hw-address")}
-    added = removed = 0
+    added = removed = errors = 0
 
     doomed = [mac for mac in current if mac not in wanted]
     if not cfg.get("delete_missing", True):
@@ -183,6 +185,7 @@ def sync_subnet(kea, cfg, mapping, dry_run):
                 "subnet-id": subnet_id, "identifier-type": "hw-address", "identifier": mac})
             if answer.get("result") not in (0, 3):
                 LOG.error("reservation-del %s failed: %s", mac, answer.get("text"))
+                errors += 1
                 continue
         removed += 1
         current[mac] = None
@@ -196,9 +199,10 @@ def sync_subnet(kea, cfg, mapping, dry_run):
             answer = kea.command(service, "reservation-add", {"reservation": res})
             if answer.get("result") != 0:
                 LOG.error("reservation-add %s failed: %s", mac, answer.get("text"))
+                errors += 1
                 continue
         added += 1
-    return added, removed
+    return added, removed, errors
 
 
 def main():
@@ -216,9 +220,11 @@ def main():
     failed = False
     for mapping in cfg["subnet_map"]:
         try:
-            added, removed = sync_subnet(kea, cfg, mapping, args.dry_run)
-            LOG.info("phpIPAM subnet %s -> Kea subnet %s: %d added, %d removed",
-                     mapping["phpipam_subnet_id"], mapping["kea_subnet_id"], added, removed)
+            added, removed, errors = sync_subnet(kea, cfg, mapping, args.dry_run)
+            LOG.info("phpIPAM subnet %s -> Kea subnet %s: %d added, %d removed (%d errors)",
+                     mapping["phpipam_subnet_id"], mapping["kea_subnet_id"], added, removed, errors)
+            if errors:
+                failed = True
         except (RuntimeError, OSError, ValueError) as err:
             LOG.error("phpIPAM subnet %s: %s", mapping.get("phpipam_subnet_id"), err)
             failed = True

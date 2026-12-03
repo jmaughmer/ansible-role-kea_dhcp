@@ -30,7 +30,9 @@
   notify: Restart kea
 
 - name: Detect the installed Kea version
-  ansible.builtin.command: "{{ 'kea-dhcp4' if kea_dhcp4_enabled | bool else 'kea-dhcp6' }} -v"
+  ansible.builtin.command: >-
+    {{ 'kea-dhcp4' if kea_dhcp4_enabled | bool
+       else ('kea-dhcp6' if kea_dhcp6_enabled | bool else 'kea-dhcp-ddns') }} -v
   register: __kea_version_cmd
   changed_when: false
   failed_when: __kea_version_cmd.rc != 0 and not ansible_check_mode
@@ -45,8 +47,21 @@
 
 - name: Set Kea facts
   ansible.builtin.set_fact:
-    __kea_version: "{{ __kea_version_cmd.stdout | trim | regex_search('^[0-9]+\\.[0-9]+\\.[0-9]+') | default('3.0.0', true) }}"
+    __kea_version: "{{ (__kea_version_cmd.stdout | default('')) | trim | regex_search('^[0-9]+\\.[0-9]+\\.[0-9]+') | default('3.0.0', true) }}"
     __kea_user: "{{ kea_user if kea_user | length > 0 else (__kea_account.stdout_lines | first | default('root:') | split(':') | first) }}"
+
+- name: Assert the installed Kea supports the API features in use
+  ansible.builtin.assert:
+    that:
+      - not (kea_api_users | length > 0 or kea_ha_basic_auth_user | length > 0) or __kea_version is version('1.9.0', '>=')
+      - not (kea_api_tls_enabled | bool or kea_ha_tls_enabled | bool) or __kea_version is version('2.0.0', '>=')
+    fail_msg: >-
+      Kea {{ __kea_version }} does not support every API feature in use: HTTP
+      basic-auth password files (kea_api_users, kea_ha_basic_auth_user) need
+      Kea 1.9.0 or newer, and TLS for the API or HA (kea_api_tls_enabled,
+      kea_ha_tls_enabled) needs Kea 2.0 or newer. Install with
+      kea_install_source: isc, or turn those features off.
+    quiet: true
 
 - name: Set the Kea group
   ansible.builtin.set_fact:

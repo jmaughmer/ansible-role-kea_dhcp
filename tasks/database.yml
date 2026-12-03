@@ -8,3 +8,4 @@
   loop_control:
     loop_var: __kea_db
     label: "{{ __kea_db.type }}://{{ __kea_db.host | default('localhost') }}/{{ __kea_db.name }}"
+  no_log: true

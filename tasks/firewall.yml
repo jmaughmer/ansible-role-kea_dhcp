@@ -51,7 +51,13 @@
                | difference(__kea_foreign_tcp_ports | default([])) }}
 
         - name: Read the zone's rich rules
-          ansible.builtin.command: firewall-cmd --permanent --zone {{ kea_firewalld_zone }} --list-rich-rules
+          ansible.builtin.command:
+            argv:
+              - firewall-cmd
+              - --permanent
+              - --zone
+              - "{{ kea_firewalld_zone }}"
+              - --list-rich-rules
           register: __kea_rich_rules
           changed_when: false
           check_mode: false

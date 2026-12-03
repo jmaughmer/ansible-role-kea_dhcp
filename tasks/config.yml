@@ -57,14 +57,24 @@
              if kea_ha_enabled | bool and kea_ha_tls_enabled | bool else []))
          | selectattr('content', 'truthy') | list) }}
   block:
-    - name: Create the CA directories
+    - name: Create the Kea TLS directory
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ __kea_tls_dir }}"
         state: directory
         owner: root
         group: "{{ __kea_group }}"
         mode: "0750"
-      loop: "{{ __kea_tls_ca_files | map(attribute='dest') | map('dirname') | unique }}"
+
+    # Custom CA paths may live in shared system directories (e.g. the system
+    # trust anchors). Create them when missing, but leave an existing
+    # directory's owner and mode alone so other daemons keep access.
+    - name: Ensure custom CA parent directories exist  # noqa: risky-file-permissions - existing dirs keep their own mode
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop: >-
+        {{ __kea_tls_ca_files | map(attribute='dest') | map('dirname') | unique
+           | reject('equalto', __kea_tls_dir) | list }}
 
     - name: Write CA certificates
       ansible.builtin.copy:

@@ -58,10 +58,6 @@ provisioner:
         # The driver's SSH lands as a sudo user (unlike a container's root);
         # make every task of the repo's own playbooks become-root.
         ansible_become: true
-        # The value the scenario matrix has always tested. The VMs own their
-        # kernels, so the role could manage the sysctls here too; flipping it
-        # would change what the idempotence check covers, so it stays off.
-        kea_sysctl_manage: false
 
 verifier:
   name: ansible

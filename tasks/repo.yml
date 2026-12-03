@@ -34,11 +34,16 @@
 - name: Enable EPEL
   when: kea_epel_manage | bool
   block:
+    - name: Import Fedora EPEL GPG key
+      ansible.builtin.rpm_key:
+        key: "https://dl.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-{{ ansible_facts['distribution_major_version'] }}"
+        state: present
+      when: ansible_facts['distribution'] == 'RedHat'
+
     - name: Install epel-release
       ansible.builtin.dnf:
         name: "https://dl.fedoraproject.org/pub/epel/epel-release-latest-{{ ansible_facts['distribution_major_version'] }}.noarch.rpm"
         state: present
-        disable_gpg_check: true
       when: ansible_facts['distribution'] == 'RedHat'
 
     - name: Install epel-release from extras

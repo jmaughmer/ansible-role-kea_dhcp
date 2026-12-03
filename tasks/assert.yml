@@ -15,6 +15,14 @@
     fail_msg: "kea_install_source must be one of {{ __kea_sources.keys() | list }}"
     quiet: true
 
+- name: Assert at least one Kea daemon is enabled
+  ansible.builtin.assert:
+    that: kea_dhcp4_enabled | bool or kea_dhcp6_enabled | bool or kea_ddns_enabled | bool
+    fail_msg: >-
+      Enable at least one daemon: kea_dhcp4_enabled, kea_dhcp6_enabled or
+      kea_ddns_enabled. A host running no Kea daemon needs this role not at all.
+    quiet: true
+
 - name: Assert no certificate variables from earlier releases are set
   ansible.builtin.assert:
     that: lookup('ansible.builtin.varnames', __kea_removed_tls_variables, wantlist=true) | length == 0
@@ -47,11 +55,13 @@
           ({{ __kea_tls_names | difference(__kea_ssl_certificate_names) | join(', ') }}).
         quiet: true
 
-    - name: Assert each certificate path has one source
+    - name: Assert each certificate and key path has one source
       ansible.builtin.assert:
-        that: __kea_tls_uses | map(attribute='cert') | unique | length == __kea_tls_uses | length
+        that:
+          - __kea_tls_uses | map(attribute='cert') | unique | length == __kea_tls_uses | length
+          - __kea_tls_uses | map(attribute='key') | unique | length == __kea_tls_uses | length
         fail_msg: >-
-          kea_ha_tls_certificate differs from the API's certificate, but both use the same files.
+          kea_ha_tls_certificate differs from the API's certificate, but both share a cert or key file.
           Give HA its own kea_ha_tls_cert_file and kea_ha_tls_key_file.
         quiet: true
 
@@ -65,7 +75,7 @@
   ansible.builtin.assert:
     that: >-
       not (kea_api_enabled | bool)
-      or kea_api_host is match('^(127\.|::1$|localhost$)')
+      or not (__kea_api_is_loopback | bool)
       or kea_api_users | length > 0
       or kea_api_allow_unauthenticated | bool
     fail_msg: >-
@@ -73,6 +83,18 @@
       but kea_api_users is empty. Anyone who can reach it could reconfigure or stop
       Kea. Add kea_api_users, or set kea_api_allow_unauthenticated: true.
     quiet: true
+
+- name: Assert API users have valid usernames and passwords
+  ansible.builtin.assert:
+    that:
+      - item.user is defined and item.user is match('^[A-Za-z0-9._-]+$')
+      - item.password is defined and (item.password | string | length) > 0
+    fail_msg: "Each entry in kea_api_users needs a safe 'user' ([A-Za-z0-9._-]+) and a non-empty 'password'."
+    quiet: true
+  loop: "{{ kea_api_users }}"
+  loop_control:
+    label: "{{ item.user | default('?') }}"
+  no_log: true
 
 - name: Assert ping check is available
   ansible.builtin.assert:
@@ -85,6 +107,21 @@
       but not with EPEL's Kea on EL8 or EL9.
     quiet: true
   when: kea_ping_check_enabled | bool
+
+- name: Assert host_cmds and GSS-TSIG are available
+  ansible.builtin.assert:
+    that:
+      - not (kea_hook_host_cmds | bool)
+      - not (kea_ddns_gss_tsig_enabled | bool and kea_ddns_enabled | bool)
+    fail_msg: >-
+      kea_hook_host_cmds and kea_ddns_gss_tsig_enabled need the host_cmds and
+      GSS-TSIG hooks, which ship with kea_install_source 'isc' or with AppStream's
+      Kea on EL10 but not with EPEL's Kea on EL8 or EL9. Set kea_hook_host_cmds:
+      false and kea_ddns_gss_tsig_enabled: false, or install from 'isc'.
+    quiet: true
+  when:
+    - kea_install_source == 'distro'
+    - ansible_facts['distribution_major_version'] | int < 10
 
 - name: Assert interfaces are set for every family that has subnets
   ansible.builtin.assert:
@@ -144,6 +181,25 @@
       loop_control:
         label: "{{ item.name }}"
 
+    # firewalld rich rules only take IP addresses or prefixes in "source
+    # address", so a peer that gives a hostname in its url cannot be restricted.
+    - name: Assert peer addresses are usable in firewalld rich rules
+      ansible.builtin.assert:
+        that: >-
+          item is match('^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(/(3[0-2]|[12]?[0-9]))?$')
+          or item is match('^[0-9A-Fa-f:]+:[0-9A-Fa-f:]*(/(12[0-8]|1[01][0-9]|[1-9]?[0-9]))?$')
+        fail_msg: >-
+          {{ item }} is not an IP address or prefix. With kea_firewalld_manage and
+          kea_firewalld_ha_restrict_to_peers, every HA peer needs an 'address', or
+          a 'url' whose host is an IP address, for the firewalld rich rules.
+        quiet: true
+      loop: "{{ __kea_ha_peer_addresses | unique | list }}"
+      loop_control:
+        label: "{{ item }}"
+      when:
+        - kea_firewalld_manage | bool
+        - kea_firewalld_ha_restrict_to_peers | bool
+
     - name: Assert dedicated HA listener has multi-threading
       ansible.builtin.assert:
         that: not (kea_ha_dedicated_listener | bool) or (kea_multi_threading_enabled | bool)
@@ -164,7 +220,7 @@
         that:
           - kea_api_enabled | bool
           - kea_api_mode != 'daemon'
-          - kea_api_host not in ['127.0.0.1', '::1', 'localhost']
+          - not (__kea_api_is_loopback | bool)
         fail_msg: >-
           Without a dedicated HA listener, peers talk through kea-ctrl-agent, so
           the API must be enabled, kea_api_mode must not be 'daemon', and
@@ -184,6 +240,16 @@
       kea_ddns_gss_tsig_server_principal and kea_ddns_gss_tsig_client_principal.
     quiet: true
 
+- name: Assert Kerberos realm is set when managing krb5.conf
+  ansible.builtin.assert:
+    that: kea_krb5_realm | length > 0
+    fail_msg: "kea_krb5_manage is true, so kea_krb5_realm must be set."
+    quiet: true
+  when:
+    - kea_ddns_enabled | bool
+    - kea_ddns_gss_tsig_enabled | bool
+    - kea_krb5_manage | bool
+
 - name: Assert phpIPAM sync prerequisites
   when: kea_phpipam_sync_enabled | bool
   ansible.builtin.assert:
@@ -196,6 +262,21 @@
     fail_msg: >-
       phpIPAM sync needs the API (kea_api_enabled), the host_cmds hook, a hosts
       database (kea_hosts_database), kea_phpipam_token and kea_phpipam_subnet_map.
+    quiet: true
+
+- name: Assert phpIPAM sync API URLs cover every mapped family
+  when:
+    - kea_phpipam_sync_enabled | bool
+    - kea_phpipam_api_urls | length > 0
+  ansible.builtin.assert:
+    that: >-
+      kea_phpipam_subnet_map | map(attribute='family', default=4) | map('string')
+      | map('regex_replace', '^(4|6)$', 'dhcp\\1') | unique | list
+      | difference(kea_phpipam_api_urls.keys() | list) | length == 0
+    fail_msg: >-
+      kea_phpipam_api_urls needs an entry for every family in
+      kea_phpipam_subnet_map (dhcp4 and dhcp6), or the sync cannot reach
+      that family's daemon.
     quiet: true
 
 - name: Assert FIPS mode is enabled
