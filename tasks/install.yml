@@ -11,6 +11,7 @@
          + (__kea_source.pgsql_packages if __kea_db_types is contains('postgresql') else [])
          + (['mariadb'] if kea_db_init | bool and __kea_db_types is contains('mysql') else [])
          + (['postgresql'] if kea_db_init | bool and __kea_db_types is contains('postgresql') else [])
+         + (__kea_source.gss_tsig_packages if kea_ddns_enabled | bool and kea_ddns_gss_tsig_enabled | bool else [])
          + (['krb5-workstation'] if kea_ddns_enabled | bool and kea_ddns_gss_tsig_enabled | bool else [])
          + (['python3'] if kea_phpipam_sync_enabled | bool else [])
          + (['python3-cryptography'] if __kea_tls_uses | length > 0 else [])
@@ -93,6 +94,19 @@
       through kea-ctrl-agent. Use kea_api_mode 'auto' or 'ctrl_agent'.
     quiet: true
   when: kea_api_enabled | bool and kea_api_mode == 'daemon'
+
+# ISC deprecated kea-ctrl-agent in 3.0 and removed it from the 3.2 packages,
+# so the ctrl-agent fallback only exists on older Kea.
+- name: Assert kea-ctrl-agent exists in this Kea version
+  ansible.builtin.assert:
+    that: __kea_version is version('3.2', '<')
+    fail_msg: >-
+      The configuration needs kea-ctrl-agent (kea_api_mode: ctrl_agent, or HA
+      without a dedicated listener), but ISC removed kea-ctrl-agent from the
+      Kea 3.2 packages. Serve the API from the daemons (kea_api_mode: auto or
+      daemon) and, for HA, set kea_ha_dedicated_listener: true.
+    quiet: true
+  when: __kea_ctrl_agent_active | bool
 
 - name: Install kea-ctrl-agent
   ansible.builtin.dnf:

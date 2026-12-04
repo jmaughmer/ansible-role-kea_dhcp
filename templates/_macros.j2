@@ -172,7 +172,10 @@
 {%- if kea_pxe_server_hostname | length > 0 -%}{%- set common = common | combine({"server-hostname": kea_pxe_server_hostname}) -%}{%- endif -%}
 {%- set guard = " and not member('PXE_IPXE')" if kea_pxe_ipxe_script_url | length > 0 else "" -%}
 {%- if kea_pxe_ipxe_script_url | length > 0 -%}
-{%- set _ = classes.append(common | combine({"name": "PXE_IPXE", "test": "option[77].hex == 'iPXE'", "boot-file-name": kea_pxe_ipxe_script_url})) -%}
+{#- iPXE sends the user class as a bare string; RFC 3004 clients prefix it
+    with a length byte, so also match that encoded form. substring() takes
+    (value, start, length). -#}
+{%- set _ = classes.append(common | combine({"name": "PXE_IPXE", "test": "option[77].hex == 'iPXE' or substring(option[77].hex, 1, 4) == 'iPXE'", "boot-file-name": kea_pxe_ipxe_script_url})) -%}
 {%- endif -%}
 {%- for arch in kea_pxe_v4_architectures -%}
 {%- set c = common | combine({"name": arch.name, "test": "option[93].hex == " ~ arch.arch ~ guard, "boot-file-name": arch.boot_file}) -%}

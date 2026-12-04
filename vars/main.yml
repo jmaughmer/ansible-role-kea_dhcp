@@ -33,6 +33,8 @@ __kea_sources:
     ctrl_agent_package: isc-kea-ctrl-agent
     mysql_packages: [isc-kea-mysql]
     pgsql_packages: [isc-kea-pgsql]
+    # ISC packages the GSS-TSIG hook separately from isc-kea-hooks.
+    gss_tsig_packages: [isc-kea-gss-tsig]
     dhcp4_service: kea-dhcp4
     dhcp6_service: kea-dhcp6
     ddns_service: kea-dhcp-ddns
@@ -45,6 +47,9 @@ __kea_sources:
     ctrl_agent_package: kea
     mysql_packages: []
     pgsql_packages: []
+    # EL10's kea-hooks includes libddns_gss_tsig.so; GSS-TSIG with distro
+    # below EL10 is rejected in assert.yml.
+    gss_tsig_packages: []
     dhcp4_service: kea-dhcp4
     dhcp6_service: kea-dhcp6
     ddns_service: kea-dhcp-ddns
@@ -112,8 +117,9 @@ __kea_api_ports: >-
      else ([kea_ctrl_agent_port | string] if __kea_ctrl_agent_active | default(false) | bool else []) }}
 
 # True when kea_api_host is a loopback address. Shared by the assertions and
-# the firewall default, so every 127.x address is treated as loopback alike.
-__kea_api_is_loopback: "{{ kea_api_host is match('^(127\\.|::1$|localhost$)') }}"
+# the firewall default, so every 127.x address is treated as loopback alike,
+# including the IPv4-mapped form (::ffff:127.0.0.1).
+__kea_api_is_loopback: "{{ kea_api_host is match('(?i)^(127\\.|::1$|::ffff:127\\.|localhost$)') }}"
 
 # Local URL of the API for each service.
 __kea_api_client_host: >-
