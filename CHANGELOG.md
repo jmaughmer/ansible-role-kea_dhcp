@@ -38,6 +38,14 @@
 | `kea_ctrl_agent_tls_*` | `kea_api_tls_*` |
 | `kea_phpipam_api_url` | `kea_phpipam_api_urls` (one URL per service) |
 
+### Removed
+
+- The standalone Molecule scenarios (`ha`, `ha-lb`, `ha-backup`, `migrate`, `integration`,
+  `distro`, `provided` and `el8`) are not shipped; only `molecule/default` is included,
+  covering the base role on EL9 and EL10. The paths they covered (the HA topologies, the
+  ctrl-agent migration, SQL databases and phpIPAM sync against a live instance, AppStream
+  Kea, supplied certificates) are listed under "Not covered by the scenario" in the README.
+
 ### Added
 
 - `kea_api_mode` (`auto`, `daemon`, `ctrl_agent`) and the per-daemon API ports `kea_api_dhcp4_port`, `kea_api_dhcp6_port`, `kea_api_ddns_port`.
@@ -52,13 +60,6 @@
   - NTP servers (DHCPv4 option 42; DHCPv6 options 31 and 56)
   - default gateway, DNS servers, domain name and search list, for both families
   - Firewall and Operations sections (rolling upgrades, health checks, backups, troubleshooting)
-- Test scenarios:
-  - `ha-lb` and `ha-backup` (the other HA modes)
-  - `migrate` (kea-ctrl-agent to the daemon API on a live host)
-  - `integration` (MariaDB, API over HTTPS, phpIPAM sync with a mock phpIPAM)
-  - `distro` (AppStream Kea on EL10)
-
-  The `ha` scenario now runs HA over HTTPS behind firewalld.
 - Validation that fails bad input before anything is changed: `kea_api_users` entries need a safe `user` and a non-empty `password`; `kea_krb5_realm` is required when `kea_krb5_manage` is true; at least one of `kea_dhcp4_enabled`, `kea_dhcp6_enabled`, `kea_ddns_enabled` must be on; HA peer addresses must be IPs when `kea_firewalld_ha_restrict_to_peers` restricts the rich rules; `kea_hook_host_cmds` and `kea_ddns_gss_tsig_enabled` are rejected with `kea_install_source: distro` on EL8/EL9; `kea_phpipam_api_urls` must cover every family in `kea_phpipam_subnet_map`; password files (Kea 1.9.0) and API or HA TLS (Kea 2.0) are rejected when the detected Kea is older.
 - The `default` scenario runs `kea_sysctl_manage: true` (the role's default), and `verify.yml` asserts the values in `/etc/sysctl.d/90-kea.conf`.
 
@@ -83,3 +84,7 @@
 - An alternate loopback `kea_api_host` (`127.0.0.2`, …) counted as loopback for the API's authentication check but not for the firewall. One shared check decides both now.
 - The README listed the wrong collections (`community.crypto` missing, `requirements.yml` still carried the unused `containers.podman`) and had operators run `kea-phpipam-sync` by a name that is not on `$PATH`; it is at `/usr/local/libexec/kea-phpipam-sync`. `kea_epel_manage` now defaults to true only with the `isc` source or on EL8/EL9; AppStream Kea on EL10 needs no EPEL.
 - Molecule verify compares `/etc/sysctl.d/90-kea.conf` with whitespace removed: `ansible.posix.sysctl` writes `key=value`, so the earlier `key = value` substring assertions could never match.
+- `kea_ddns_gss_tsig_enabled` with `kea_install_source: isc` could never work: ISC packages the GSS-TSIG hook in `isc-kea-gss-tsig`, separate from `isc-kea-hooks`, and the role never installed it. It now does (EL10's `kea-hooks` already includes the library).
+- `kea_api_mode: ctrl_agent`, or HA without a dedicated listener, on Kea 3.2 and newer now fails with an explanation — ISC removed kea-ctrl-agent from the 3.2 packages — instead of a bare "no package isc-kea-ctrl-agent" from dnf.
+- The iPXE client class also matches an RFC 3004 length-prefixed User-Class option, not only the bare string iPXE itself sends.
+- An IPv4-mapped loopback `kea_api_host` (`::ffff:127.0.0.1`) counts as loopback for the API's authentication check and the firewall default, like every other 127.x address.

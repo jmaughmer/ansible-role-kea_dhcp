@@ -5,11 +5,15 @@
 
 # Where packages come from:
 #   isc    - ISC's official Cloudsmith repositories (recommended; all hooks,
-#            including HA, host_cmds and GSS-TSIG, are open source from 3.0).
+#            including HA, host_cmds and GSS-TSIG, are open source from 3.0;
+#            GSS-TSIG ships in the separate isc-kea-gss-tsig package, which
+#            the role installs when kea_ddns_gss_tsig_enabled is true).
 #   distro - EPEL (EL8/EL9) or AppStream (EL10). Older Kea, fewer hooks.
 kea_install_source: isc
 
-# ISC repository series, e.g. "3-0" (LTS) or "3-2" (stable).
+# ISC repository series, e.g. "3-0" (LTS) or "3-2" (stable). kea-ctrl-agent
+# is gone from the 3.2 packages: ctrl_agent mode and HA without a dedicated
+# listener need Kea older than 3.2 (see the README).
 kea_isc_repo_series: "3-0"
 # Manage the yum repository file. Set to false when packages come from a
 # local mirror / Satellite and the repository is already configured.
@@ -442,6 +446,8 @@ kea_phpipam_subnet_map: []
 # (a daemon's own port, or kea-ctrl-agent's).
 #   { dhcp4: "https://kea1.example.com:8004/", dhcp6: "https://kea1.example.com:8006/" }
 kea_phpipam_api_urls: {}
+# The sync service authenticates to the Kea API with the first kea_api_users
+# entry; set these two to use a different one.
 kea_phpipam_api_user: "{{ (kea_api_users | first).user if kea_api_users | length > 0 else '' }}"
 kea_phpipam_api_password: "{{ (kea_api_users | first).password if kea_api_users | length > 0 else '' }}"
 # TLS towards the Kea API (kea_api_tls_enabled). The CA defaults to the API's

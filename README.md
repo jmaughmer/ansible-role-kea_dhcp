@@ -30,7 +30,7 @@ ansible-galaxy collection install -r requirements.yml
 
 | `kea_install_source` | Repository | Notes |
 |---|---|---|
-| `isc` (default) | ISC Cloudsmith, `kea_isc_repo_series: "3-0"` | Kea 3.x. From 3.0, every hook (HA, host_cmds, GSS-TSIG, legal log) is open source and ships in `isc-kea-hooks`. |
+| `isc` (default) | ISC Cloudsmith, `kea_isc_repo_series: "3-0"` | Kea 3.x. From 3.0, every hook (HA, host_cmds, GSS-TSIG, legal log) is open source; all but GSS-TSIG ship in `isc-kea-hooks`, and the role installs the separate `isc-kea-gss-tsig` package when `kea_ddns_gss_tsig_enabled` is true. |
 | `distro` | EPEL (EL8/9), AppStream (EL10) | EL10: AppStream's Kea 3.0, with every hook in `kea-hooks`. EL8/EL9: EPEL's Kea 1.8 / 2.6, without `host_cmds`, GSS-TSIG or ping check, so set `kea_hook_host_cmds: false`, and the API stays on kea-ctrl-agent. On EL8's Kea 1.8 the tuning and API features that need newer Kea are left out of the configuration or rejected: the reservation lookups `kea_reservations_global` / `_in_subnet` / `_out_of_pool` need 1.9.1, `kea_cache_threshold` needs 1.9.4, `kea_parked_packet_limit` needs 2.1.1 and `kea_early_global_reservations_lookup` needs 2.1.4; API and HA password files (`kea_api_users`, `kea_ha_basic_auth_user`) need 1.9.0, and TLS for the API or HA (`kea_api_tls_enabled`, `kea_ha_tls_enabled`) needs 2.0 or newer. |
 
 If you mirror the repository (Satellite, Pulp, Artifactory), set `kea_manage_repo: false`.
@@ -304,6 +304,10 @@ Since Kea 2.7.2, each daemon can serve the REST API itself, and ISC has deprecat
 | `daemon` | One port per daemon. The role fails on Kea older than 2.7.2. | Stopped and disabled |
 | `ctrl_agent` | `kea_api_host:kea_ctrl_agent_port` (`:8000`) for every service | Running |
 
+`ctrl_agent` mode and HA without a dedicated listener need kea-ctrl-agent, which ISC deprecated
+in 3.0 and removed from the 3.2 packages; on Kea 3.2 and newer the role fails with an
+explanatory error instead of a missing package.
+
 The daemons listen on `kea_api_host` (default `127.0.0.1`):
 
 | Daemon | Port variable | Default |
@@ -388,7 +392,7 @@ kea_phpipam_subnet_map:
 kea_phpipam_sync_interval: 5min
 ```
 
-The sync uses the dhcp4 and dhcp6 API URLs that match `kea_api_mode`. Set `kea_phpipam_api_urls` (`{dhcp4: …, dhcp6: …}`) to point it somewhere else.
+The sync uses the dhcp4 and dhcp6 API URLs that match `kea_api_mode`. Set `kea_phpipam_api_urls` (`{dhcp4: …, dhcp6: …}`) to point it somewhere else. It authenticates to the Kea API with the first entry of `kea_api_users`; set `kea_phpipam_api_user` and `kea_phpipam_api_password` to use a different one.
 
 - **TLS.** With `kea_api_tls_enabled`, the sync checks Kea's certificate against `kea_api_tls_ca_file` (`kea_phpipam_api_ca_file`). When the API requires client certificates, it presents the server's own certificate (`kea_phpipam_api_cert_file` / `_key_file`), which then needs the `clientAuth` extended key usage. phpIPAM's certificate is checked separately (`kea_phpipam_verify_tls`, `kea_phpipam_ca_file`).
 - **Deletions.** With `kea_phpipam_delete_missing` (the default), reservations whose address is gone from phpIPAM are removed. Three guards stop a phpIPAM fault from wiping Kea:
@@ -430,7 +434,7 @@ kea_pxe_v6_architectures:
   - { name: PXE6_UEFI_X64, arch: "0x0007", url: "tftp://[2001:db8::20]/shimx64.efi" }
 ```
 
-Each architecture becomes a client class matched on option 93 (DHCPv4) or option 61 (DHCPv6). When an iPXE script URL is set, clients that identify as iPXE (user class, option 77) get the script, and the firmware classes skip them. HTTP boot clients also get `vendor-class-identifier: HTTPClient`, which UEFI requires. To restrict network boot to some subnets, set `kea_pxe_enabled: false` and add classes yourself in `kea_dhcp4_client_classes`, using `only-in-additional-list` / `evaluate-additional-classes` on the subnet.
+Each architecture becomes a client class matched on option 93 (DHCPv4) or option 61 (DHCPv6). When an iPXE script URL is set, clients that identify as iPXE (user class, option 77) get the script, and the firmware classes skip them. HTTP boot clients also get `vendor-class-identifier: HTTPClient`, which UEFI requires. To restrict network boot to some subnets, set `kea_pxe_enabled: false` and add classes yourself in `kea_dhcp4_client_classes`, using `only-in-additional-list` / `evaluate-additional-classes` on the subnet (Kea 2.7.4 and newer; on EPEL's Kea 1.8/2.6 these are still `only-if-required` / `require-client-classes`).
 
 ## Dynamic DNS with Microsoft DNS
 
@@ -713,7 +717,7 @@ The Test Lab project's `molecule-labnet/` directory documents the lab itself.
 
 ```bash
 molecule test                                   # EL9 + EL10
-LAB_TEMPLATE_EL9=template-alma8 molecule test   # exercise the EL8 interpreter path too
+LAB_TEMPLATE_EL9=template-alma8 molecule test   # exercise EL8; use the pinned ansible-core 2.16 / Python 3.6 control environment
 ```
 
 The VMIDs come from `LAB_VMID_0/1` and default to the pinned 9220–9221 band, so a plain

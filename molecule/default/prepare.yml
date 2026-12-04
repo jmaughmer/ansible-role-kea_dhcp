@@ -51,9 +51,13 @@
         printf 'nameserver %s\n' "${dns:-$gw}" > /etc/resolv.conf
       changed_when: true
 
-    # Current ansible-core refuses a target whose only Python is 3.6 (RHEL 8);
-    # raw needs no Python on the target, so install 3.11 before play 2 runs.
-    - name: Install Python 3.11 on EL8 hosts
+    # The role's documented EL8 support path is ansible-core 2.16 with the
+    # system /usr/bin/python3.6. Python 3.11 is a raw bootstrap only, so a
+    # newer control machine can talk to an EL8 box at all; do not run the
+    # role's tasks on EL8 under 3.11, which has no SELinux Python bindings.
+    # Use the pinned EL8 control environment for the EL8 template, or set
+    # kea_selinux_manage: false.
+    - name: Install Python 3.11 on EL8 hosts (raw bootstrap only)
       ansible.builtin.raw: >-
         /bin/sh -c "if grep -q ' release 8' /etc/redhat-release
         && ! rpm -q --quiet python3.11;

@@ -31,7 +31,10 @@ driver:
   options:
     proxmox_secrets: ${LAB_PROXMOX_SECRETS:-/root/.config/molecule/proxmox-secrets.yml}
     node: ${LAB_NODE:-galactica}
-    validate_certs: true    # galactica serves a valid Let's Encrypt cert (ACME) on its FQDN
+    # Intentionally not env-parameterized: the lab invariant is TLS
+    # verification ON. galactica serves a valid Let's Encrypt cert (ACME) on
+    # its FQDN.
+    validate_certs: true
     ssh_user: ${LAB_SSH_USER:-labadmin}
     ssh_identity_file: ${LAB_SSH_KEY:-/root/.ssh/id_ed25519}
     full: ${LAB_FULL:-true}
