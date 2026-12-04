@@ -244,16 +244,18 @@
     - name: Assert the kernel socket buffers and backlog are tuned
       ansible.builtin.assert:
         # The role's default kea_sysctl_settings, which converge.yml does not
-        # override, written by ansible.posix.sysctl as "key = value".
+        # override. ansible.posix.sysctl writes "key=value" but accepts and
+        # preserves "key = value", so compare with whitespace removed.
         that:
-          - "'net.core.rmem_max = 8388608' in tuning"
-          - "'net.core.wmem_max = 8388608' in tuning"
-          - "'net.core.rmem_default = 1048576' in tuning"
-          - "'net.core.wmem_default = 1048576' in tuning"
-          - "'net.core.netdev_max_backlog = 5000' in tuning"
-          - "'net.ipv4.udp_rmem_min = 16384' in tuning"
+          - "'net.core.rmem_max=8388608' in tuning"
+          - "'net.core.wmem_max=8388608' in tuning"
+          - "'net.core.rmem_default=1048576' in tuning"
+          - "'net.core.wmem_default=1048576' in tuning"
+          - "'net.core.netdev_max_backlog=5000' in tuning"
+          - "'net.ipv4.udp_rmem_min=16384' in tuning"
+        fail_msg: "90-kea.conf contains: {{ tuning }}"
       vars:
-        tuning: "{{ sysctl_tuning.content | b64decode }}"
+        tuning: "{{ (sysctl_tuning.content | b64decode) | replace(' ', '') | replace('\t', '') }}"
 
     - name: Read the fapolicyd trust file
       ansible.builtin.slurp:
