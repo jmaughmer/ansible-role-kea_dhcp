@@ -235,9 +235,15 @@
       - kea_ddns_forward_domains | length > 0 or kea_ddns_reverse_domains | length > 0
       - not (kea_ddns_gss_tsig_enabled | bool) or kea_ddns_gss_tsig_server_principal | length > 0
       - not (kea_ddns_gss_tsig_enabled | bool) or kea_ddns_gss_tsig_client_principal | length > 0
+      - >-
+        (kea_ddns_gss_tsig_servers if kea_ddns_gss_tsig_servers | length > 0
+         else kea_ddns_dns_servers)
+        | selectattr('ip-address', 'undefined') | list | length == 0
     fail_msg: >-
-      DDNS needs at least one forward or reverse domain, and GSS-TSIG needs
-      kea_ddns_gss_tsig_server_principal and kea_ddns_gss_tsig_client_principal.
+      DDNS needs at least one forward or reverse domain, GSS-TSIG needs
+      kea_ddns_gss_tsig_server_principal and kea_ddns_gss_tsig_client_principal,
+      and every kea_ddns_dns_servers / kea_ddns_gss_tsig_servers entry needs an
+      'ip-address'.
     quiet: true
 
 - name: Assert Kerberos realm is set when managing krb5.conf

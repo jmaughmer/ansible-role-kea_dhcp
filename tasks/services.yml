@@ -3,7 +3,7 @@
   ansible.builtin.meta: flush_handlers
 
 - name: Enable and start Kea services
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: "{{ item }}"
     state: started
     enabled: true
@@ -14,7 +14,7 @@
   when: ansible_facts.services is not defined
 
 - name: Disable Kea services that are not wanted
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: "{{ item }}"
     state: stopped
     enabled: false
@@ -22,7 +22,7 @@
   when: (ansible_facts.services | default({}))[item ~ '.service'] is defined
 
 - name: Enable the phpIPAM sync timer
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: kea-phpipam-sync.timer
     state: started
     enabled: true
@@ -30,7 +30,7 @@
   when: kea_phpipam_sync_enabled | bool
 
 - name: Disable the phpIPAM sync timer when not wanted
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: kea-phpipam-sync.timer
     state: stopped
     enabled: false

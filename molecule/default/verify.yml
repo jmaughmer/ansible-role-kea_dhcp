@@ -231,7 +231,7 @@
       loop: "{{ kea_daemons | map('regex_replace', '$', '.log') | list }}"
 
     - name: Check the systemd tuning drop-in is applied
-      ansible.builtin.systemd_service:
+      ansible.builtin.systemd:
         name: kea-dhcp4
       register: unit
       failed_when: unit.status.LimitNOFILE != '65536'

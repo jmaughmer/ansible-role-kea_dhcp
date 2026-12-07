@@ -1,6 +1,6 @@
 ---
 - name: Reload systemd
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     daemon_reload: true
 
 - name: Update fapolicyd trust
@@ -14,28 +14,28 @@
     msg: The system crypto policy changed. Reboot so every process picks it up.
 
 - name: Restart kea-dhcp4
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: "{{ __kea_source.dhcp4_service }}"
     state: restarted
   when: kea_dhcp4_enabled | bool
   listen: Restart kea
 
 - name: Restart kea-dhcp6
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: "{{ __kea_source.dhcp6_service }}"
     state: restarted
   when: kea_dhcp6_enabled | bool
   listen: Restart kea
 
 - name: Restart kea-dhcp-ddns
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: "{{ __kea_source.ddns_service }}"
     state: restarted
   when: kea_ddns_enabled | bool
   listen: Restart kea
 
 - name: Restart kea-ctrl-agent
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: "{{ __kea_source.ctrl_agent_service }}"
     state: restarted
   when: __kea_ctrl_agent_active | default(false) | bool
@@ -74,7 +74,7 @@
   listen: Reload kea
 
 - name: Restart kea-phpipam-sync timer
-  ansible.builtin.systemd_service:
+  ansible.builtin.systemd:
     name: kea-phpipam-sync.timer
     state: restarted
     daemon_reload: true
