@@ -21,6 +21,7 @@
      "server-principal": kea_ddns_gss_tsig_server_principal,
      "client-principal": kea_ddns_gss_tsig_client_principal,
      "client-keytab": "FILE:" ~ kea_ddns_gss_tsig_keytab_path,
+     "gss-replay-flag": kea_ddns_gss_tsig_gss_replay_flag | bool,
      "credentials-cache": kea_ddns_gss_tsig_credentials_cache,
      "tkey-lifetime": kea_ddns_gss_tsig_tkey_lifetime | int,
      "rekey-interval": kea_ddns_gss_tsig_rekey_interval | int,

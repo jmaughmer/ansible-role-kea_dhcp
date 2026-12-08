@@ -497,6 +497,13 @@ Quote IPv6 addresses in YAML. Unquoted, an all-digit address such as `2001:0:0:0
    kea_krb5_kdcs: [dc1.corp.example.com, dc2.corp.example.com]
    ```
 
+   The hook negotiates GSS anti-replay on the GSS-TSIG session by default
+   (ISC's default). The ISC ARM reports Microsoft DNS misbehaving with it, and
+   the anti-replay and sequence services add nothing for DNS update, which was
+   designed for UDP, so the role renders `gss-replay-flag: false`
+   (`kea_ddns_gss_tsig_gss_replay_flag`). Set it to `true` for strict
+   GSS-TSIG conformance against non-Microsoft servers.
+
 Classic TSIG keys (`kea_ddns_tsig_keys`) are supported for BIND-style servers. Windows DNS does not support them.
 
 ### Clients that send no hostname (IP phones, printers, IoT)

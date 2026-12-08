@@ -623,6 +623,12 @@ kea_ddns_gss_tsig_tkey_lifetime: 3600
 kea_ddns_gss_tsig_rekey_interval: 2700
 kea_ddns_gss_tsig_retry_interval: 120
 kea_ddns_gss_tsig_tkey_protocol: TCP
+# GSS anti-replay service on the GSS-TSIG session (ISC hook default: true).
+# The ISC ARM reports Microsoft DNS misbehaving with anti-replay, and the
+# anti-replay/sequence services add nothing for DNS update, which was designed
+# for UDP; the role therefore defaults to false. Set to true for strict
+# GSS-TSIG conformance against non-Microsoft servers.
+kea_ddns_gss_tsig_gss_replay_flag: false
 # Fall back to unsigned updates when GSS-TSIG fails.
 kea_ddns_gss_tsig_fallback: false
 # Servers the hook negotiates with; defaults to kea_ddns_dns_servers. Each
