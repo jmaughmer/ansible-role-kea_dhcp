@@ -482,16 +482,19 @@ Quote IPv6 addresses in YAML. Unquoted, an all-digit address such as `2001:0:0:0
 3. Configure the role:
    ```yaml
    kea_ddns_gss_tsig_enabled: true
+   # Every DC hosts its own DNS/<fqdn> SPN, so give each server its own
+   # principal; the global one is only a fallback for entries without one.
    kea_ddns_gss_tsig_server_principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
    kea_ddns_gss_tsig_client_principal: kea-ddns@CORP.EXAMPLE.COM
    kea_ddns_gss_tsig_keytab_b64: "{{ vault_kea_ddns_keytab_b64 }}"   # base64 of the keytab
    kea_ddns_gss_tsig_servers:
-     - { id: dc1, ip-address: 10.0.0.53 }
-     - { id: dc2, ip-address: 10.0.0.54 }
+     - { id: dc1, ip-address: 10.0.0.53, server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM }
+     - { id: dc2, ip-address: 10.0.0.54, server-principal: DNS/dc2.corp.example.com@CORP.EXAMPLE.COM }
      # or over IPv6:
-     # - { id: dc1-v6, ip-address: "2001:db8:10::53" }
+     # - { id: dc1-v6, ip-address: "2001:db8:10::53", server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM }
    kea_krb5_manage: true
    kea_krb5_realm: CORP.EXAMPLE.COM
+   kea_krb5_kdcs: [dc1.corp.example.com, dc2.corp.example.com]
    ```
 
 Classic TSIG keys (`kea_ddns_tsig_keys`) are supported for BIND-style servers. Windows DNS does not support them.

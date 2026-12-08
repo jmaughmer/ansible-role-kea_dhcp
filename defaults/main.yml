@@ -607,6 +607,8 @@ kea_ddns_tsig_keys: []
 # "Secure" dynamic updates. Needs an AD service account with a keytab.
 kea_ddns_gss_tsig_enabled: false
 # Principal of the DNS service on the DCs, e.g. DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
+# Global fallback: every DC hosts its own DNS/<fqdn> SPN, so the
+# kea_ddns_gss_tsig_servers entries below should override it per server.
 kea_ddns_gss_tsig_server_principal: ""
 # Principal of the Kea service account, e.g. kea-ddns@CORP.EXAMPLE.COM
 kea_ddns_gss_tsig_client_principal: ""
@@ -614,6 +616,8 @@ kea_ddns_gss_tsig_keytab_path: "{{ kea_config_dir }}/kea-ddns.keytab"
 # Keytab as base64 (vault it) or a file on the controller.
 kea_ddns_gss_tsig_keytab_b64: ""
 kea_ddns_gss_tsig_keytab_src: ""
+# ISC: client-keytab and credentials-cache together may cause problems. Set
+# the cache to "" to omit it and use the keytab alone.
 kea_ddns_gss_tsig_credentials_cache: "FILE:{{ kea_lib_dir }}/kea-ddns.ccache"
 kea_ddns_gss_tsig_tkey_lifetime: 3600
 kea_ddns_gss_tsig_rekey_interval: 2700
@@ -621,7 +625,10 @@ kea_ddns_gss_tsig_retry_interval: 120
 kea_ddns_gss_tsig_tkey_protocol: TCP
 # Fall back to unsigned updates when GSS-TSIG fails.
 kea_ddns_gss_tsig_fallback: false
-# Servers the hook negotiates with; defaults to kea_ddns_dns_servers.
+# Servers the hook negotiates with; defaults to kea_ddns_dns_servers. Each
+# entry may carry its own 'server-principal' (and 'client-principal'), which
+# take precedence over the global values - required when every server hosts
+# a different SPN, i.e. one DNS/<fqdn> service per DC.
 kea_ddns_gss_tsig_servers: []
 # Manage /etc/krb5.conf.d/kea.conf for the AD realm.
 kea_krb5_manage: false

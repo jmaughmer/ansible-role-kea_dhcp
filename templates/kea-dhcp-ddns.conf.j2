@@ -10,23 +10,29 @@
 {% if kea_ddns_gss_tsig_enabled | bool %}
 {%   set servers = [] %}
 {%   for server in (kea_ddns_gss_tsig_servers if kea_ddns_gss_tsig_servers | length > 0 else kea_ddns_dns_servers) %}
-{%     set _ = servers.append({"id": server.id | default('dns' ~ loop.index), "domain-names": server['domain-names'] | default([]), "ip-address": server['ip-address'], "port": server.port | default(53) | int}) %}
+{%     set entry = {"id": server.id | default('dns' ~ loop.index), "domain-names": server['domain-names'] | default([]), "ip-address": server['ip-address'], "port": server.port | default(53) | int} %}
+{#- Server-level principals take precedence over the global ones; each DC
+    hosts its own DNS/<fqdn> SPN, so multi-DC setups override per server. -#}
+{%     if server['server-principal'] is defined %}{%       set _ = entry.update({'server-principal': server['server-principal']}) %}{%     endif %}
+{%     if server['client-principal'] is defined %}{%       set _ = entry.update({'client-principal': server['client-principal']}) %}{%     endif %}
+{%     set _ = servers.append(entry) %}
 {%   endfor %}
-{%   set ns.hooks = [{
-  "library": kea_hooks_dir ~ '/' ~ __kea_hook_files.gss_tsig,
-  "parameters": {
-    "server-principal": kea_ddns_gss_tsig_server_principal,
-    "client-principal": kea_ddns_gss_tsig_client_principal,
-    "client-keytab": "FILE:" ~ kea_ddns_gss_tsig_keytab_path,
-    "credentials-cache": kea_ddns_gss_tsig_credentials_cache,
-    "tkey-lifetime": kea_ddns_gss_tsig_tkey_lifetime | int,
-    "rekey-interval": kea_ddns_gss_tsig_rekey_interval | int,
-    "retry-interval": kea_ddns_gss_tsig_retry_interval | int,
-    "tkey-protocol": kea_ddns_gss_tsig_tkey_protocol,
-    "fallback": kea_ddns_gss_tsig_fallback | bool,
-    "servers": servers
-  }
-}] %}
+{%   set params = {
+     "server-principal": kea_ddns_gss_tsig_server_principal,
+     "client-principal": kea_ddns_gss_tsig_client_principal,
+     "client-keytab": "FILE:" ~ kea_ddns_gss_tsig_keytab_path,
+     "credentials-cache": kea_ddns_gss_tsig_credentials_cache,
+     "tkey-lifetime": kea_ddns_gss_tsig_tkey_lifetime | int,
+     "rekey-interval": kea_ddns_gss_tsig_rekey_interval | int,
+     "retry-interval": kea_ddns_gss_tsig_retry_interval | int,
+     "tkey-protocol": kea_ddns_gss_tsig_tkey_protocol,
+     "fallback": kea_ddns_gss_tsig_fallback | bool,
+     "servers": servers
+   } %}
+{#- ISC: client-keytab and credentials-cache together may cause problems;
+    an empty cache variable omits credentials-cache entirely. -#}
+{%   if kea_ddns_gss_tsig_credentials_cache | length == 0 %}{%     set _ = params.pop('credentials-cache') %}{%   endif %}
+{%   set ns.hooks = [{"library": kea_hooks_dir ~ '/' ~ __kea_hook_files.gss_tsig, "parameters": params}] %}
 {% endif %}
 {% set cfg = {
   "ip-address": kea_ddns_ip_address,
