@@ -152,6 +152,41 @@
   when: kea_dhcp6_enabled | bool
   notify: Reload kea-dhcp6
 
+- name: Ensure the GSS-TSIG hook library
+  # The DDNS config below validates with kea-dhcp-ddns, which loads the hook
+  # library at startup. A tagged run can skip the install phase, so make sure
+  # the package is present here even when install.yml did not run.
+  when:
+    - kea_ddns_enabled | bool
+    - kea_ddns_gss_tsig_enabled | bool
+  block:
+    - name: Check for the GSS-TSIG hook library
+      ansible.builtin.stat:
+        path: "{{ kea_hooks_dir }}/{{ __kea_hook_files.gss_tsig }}"
+      register: __kea_gss_hook_stat
+
+    - name: Install the package providing the GSS-TSIG hook
+      ansible.builtin.dnf:
+        name: "{{ __kea_source.gss_tsig_packages }}"
+        state: "{{ kea_package_state }}"
+      when:
+        - not __kea_gss_hook_stat.stat.exists
+        - __kea_source.gss_tsig_packages | length > 0
+      notify: Restart kea-dhcp-ddns
+
+    - name: Fail when the source provides no GSS-TSIG package
+      ansible.builtin.fail:
+        msg: >-
+          kea_ddns_gss_tsig_enabled is true, but
+          {{ kea_hooks_dir }}/{{ __kea_hook_files.gss_tsig }} is missing and
+          kea_install_source '{{ kea_install_source }}' has no package for it.
+          ISC packages ship the hook in isc-kea-gss-tsig; distro Kea must
+          carry it in kea-hooks (AppStream on EL10). Check kea_install_source,
+          kea_manage_repo and your package mirror.
+      when:
+        - not __kea_gss_hook_stat.stat.exists
+        - __kea_source.gss_tsig_packages | length == 0
+
 - name: Configure kea-dhcp-ddns
   # The file can hold database passwords and TSIG secrets; keep them out of --diff.
   diff: false
