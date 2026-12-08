@@ -198,7 +198,16 @@
     mode: "0640"
     validate: "{{ 'kea-dhcp-ddns -t %s' if kea_validate_config | bool else omit }}"
   when: kea_ddns_enabled | bool
-  notify: Reload kea-dhcp-ddns
+  # Restart, not reload: the GSS-TSIG hook consumes its parameters in
+  # configure() at process start (client-keytab -> KRB5_CLIENT_KTNAME,
+  # credentials-cache -> KRB5CCNAME). A SIGHUP reload left the hook running
+  # on stale credential setup in production: the conf was rewritten with a
+  # corrected client-keytab, the reload handler ran, and gss_acquire_cred
+  # kept failing until the daemon was restarted. D2 holds no leases and has
+  # no HA partners, so the reload rationale used for dhcp4/dhcp6 (keep
+  # leases and HA state) does not apply here; a restart costs only a brief
+  # gap in which NCRs are retried by the DHCP servers.
+  notify: Restart kea-dhcp-ddns
 
 - name: Configure kea-ctrl-agent
   ansible.builtin.template:
