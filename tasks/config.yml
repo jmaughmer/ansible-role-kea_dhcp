@@ -27,6 +27,22 @@
   no_log: true
   notify: Reload kea
 
+- name: Write API user files
+  # Kea 3.2 rejects clear-text 'user' in HTTP basic-auth clients; the username
+  # goes in its own file, which Kea reads at config-parse time. The whole file
+  # content is the value, so write it without a trailing newline (same as the
+  # password files). 'user-file' is understood by Kea 3.0 as well.
+  ansible.builtin.copy:
+    content: "{{ item.user }}"
+    dest: "{{ kea_config_dir }}/kea-api-user-{{ item.user }}"
+    owner: root
+    group: "{{ __kea_group }}"
+    mode: "0640"
+  loop: "{{ kea_api_users }}"
+  loop_control:
+    label: "{{ item.user }}"
+  notify: Reload kea
+
 - name: Write the HA peer password file
   ansible.builtin.copy:
     content: "{{ kea_ha_basic_auth_password }}"

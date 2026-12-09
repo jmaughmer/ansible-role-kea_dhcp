@@ -200,12 +200,15 @@
 {%- endmacro -%}
 
 {#- Basic auth and TLS for the API, shared by kea-ctrl-agent and the daemons'
-    own HTTP sockets. -#}
+    own HTTP sockets. Credentials are referenced by file: Kea 3.2 rejects
+    clear-text 'user'/'password' in clients ("use of clear text ... is NOT
+    SECURE"), and 'user-file' is understood by 3.0 as well, so this one
+    rendering covers both sides of the migration. -#}
 {%- macro api_http_settings() -%}
 {%- set cfg = {} -%}
 {%- if kea_api_users | length > 0 -%}
 {%- set clients = [] -%}
-{%- for u in kea_api_users -%}{%- set _ = clients.append({"user": u.user, "password-file": "kea-api-password-" ~ u.user}) -%}{%- endfor -%}
+{%- for u in kea_api_users -%}{%- set _ = clients.append({"user-file": "kea-api-user-" ~ u.user, "password-file": "kea-api-password-" ~ u.user}) -%}{%- endfor -%}
 {%- set cfg = cfg | combine({"authentication": {"type": "basic", "realm": kea_api_auth_realm, "directory": kea_config_dir, "clients": clients}}) -%}
 {%- endif -%}
 {%- if kea_api_tls_enabled | bool -%}
