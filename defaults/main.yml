@@ -631,6 +631,26 @@ kea_ddns_gss_tsig_tkey_protocol: TCP
 kea_ddns_gss_tsig_gss_replay_flag: false
 # Fall back to unsigned updates when GSS-TSIG fails.
 kea_ddns_gss_tsig_fallback: false
+# Microsoft DNS answers updates with a GSS signature strict direction
+# verification rejects (invalid MIC, "Packet was replayed in wrong direction"),
+# so the hook reports DHCP_DDNS_*_RESP_CORRUPT instead of the server's real
+# verdict. Kea 3.2 added the global 'ignore-bad-direction' parameter for
+# exactly this, and the role renders it here. Trade-off: a response failing
+# verification in that one class is accepted as valid; a spoofed response in
+# the same class would be trusted. Set to false for non-Microsoft servers
+# where strict verification matters. Kea before 3.2 has no such parameter and
+# the role leaves it out there.
+kea_ddns_gss_tsig_ignore_bad_direction: true
+# AD tickets obtained from the keytab expire (Active Directory's default max
+# lifetime is 10h), and the hook's gss_acquire_cred does not fall back to the
+# keytab when the credential cache is empty or expired: it needs a live TGT in
+# the cache. A systemd timer renews it with kinit as the Kea user. Keep the
+# interval below the KDC's max ticket lifetime; 6h leaves margin under AD's 10h.
+kea_ddns_gss_tsig_kinit_timer_enabled: true
+# systemd time period (e.g. 6h, 3600s).
+kea_ddns_gss_tsig_kinit_interval: 6h
+# Principal kinit authenticates as. Defaults to the client principal.
+kea_ddns_gss_tsig_kinit_principal: "{{ kea_ddns_gss_tsig_client_principal }}"
 # Servers the hook negotiates with; defaults to kea_ddns_dns_servers. Each
 # entry may carry its own 'server-principal' (and 'client-principal'), which
 # take precedence over the global values - required when every server hosts

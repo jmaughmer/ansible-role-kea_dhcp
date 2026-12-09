@@ -144,6 +144,22 @@
       when: kea_krb5_manage | bool
       notify: Restart kea-dhcp-ddns
 
+    - name: Install the GSS-TSIG TGT refresh units
+      # The hook cannot obtain a TGT from the keytab by itself (gss_acquire_cred
+      # reads the credential cache only), and AD tickets expire, so a timer
+      # renews the cache with kinit as the Kea user.
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - kea-ddns-kinit.service
+        - kea-ddns-kinit.timer
+      when: __kea_ddns_kinit_timer | bool
+      notify: Restart kea-ddns-kinit timer
+
 - name: Configure kea-dhcp4
   # The file can hold database passwords and TSIG secrets; keep them out of --diff.
   diff: false

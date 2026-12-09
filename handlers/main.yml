@@ -78,3 +78,13 @@
     name: kea-phpipam-sync.timer
     state: restarted
     daemon_reload: true
+
+# A running timer keeps its old schedule after a daemon-reload; a restart
+# picks up a changed OnUnitActiveSec. The enable/disable tasks in services.yml
+# correct the state afterwards, so this may briefly start a unit that is about
+# to be disabled.
+- name: Restart kea-ddns-kinit timer
+  ansible.builtin.systemd:
+    name: kea-ddns-kinit.timer
+    state: restarted
+    daemon_reload: true

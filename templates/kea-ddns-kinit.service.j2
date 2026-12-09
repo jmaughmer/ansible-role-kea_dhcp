@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Refresh the GSS-TSIG TGT for kea-dhcp-ddns
+# AD tickets obtained from the keytab expire, and the GSS-TSIG hook does not
+# fall back to the keytab when the credential cache is empty or expired: it
+# needs a live TGT. This unit renews it as the Kea user.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ __kea_user }}
+Group={{ __kea_group }}
+ExecStart=/usr/bin/kinit -k -t {{ kea_ddns_gss_tsig_keytab_path }} {{ kea_ddns_gss_tsig_kinit_principal }}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

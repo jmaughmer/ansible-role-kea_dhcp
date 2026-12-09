@@ -198,3 +198,6 @@ __kea_selinux_ports: "{{ __kea_listen_tcp_ports | unique }}"
 __kea_fapolicyd_files: >-
   {{ (['/usr/local/libexec/kea-phpipam-sync'] if kea_phpipam_sync_enabled | bool else [])
      + kea_fapolicyd_trusted_files }}
+
+# The GSS-TSIG TGT refresh timer is only meaningful with GSS-TSIG enabled.
+__kea_ddns_kinit_timer: "{{ kea_ddns_gss_tsig_enabled | bool and kea_ddns_gss_tsig_kinit_timer_enabled | bool }}"

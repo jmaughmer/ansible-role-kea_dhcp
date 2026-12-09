@@ -33,6 +33,10 @@
 {#- ISC: client-keytab and credentials-cache together may cause problems;
     an empty cache variable omits credentials-cache entirely. -#}
 {%   if kea_ddns_gss_tsig_credentials_cache | length == 0 %}{%     set _ = params.pop('credentials-cache') %}{%   endif %}
+{#- Microsoft DNS answers with a signature strict direction verification
+    rejects; 'ignore-bad-direction' (global scope, Kea 3.2+) makes the hook
+    accept those responses. Older Kea has no such parameter, so leave it out. -#}
+{%   if __kea_version | default('3.0.0') is version('3.2', '>=') %}{%     set _ = params.update({'ignore-bad-direction': kea_ddns_gss_tsig_ignore_bad_direction | bool}) %}{%   endif %}
 {%   set ns.hooks = [{"library": kea_hooks_dir ~ '/' ~ __kea_hook_files.gss_tsig, "parameters": params}] %}
 {% endif %}
 {% set cfg = {

@@ -37,3 +37,20 @@
   when:
     - not (kea_phpipam_sync_enabled | bool)
     - (ansible_facts.services | default({}))['kea-phpipam-sync.timer'] is defined
+
+- name: Enable the GSS-TSIG TGT refresh timer
+  ansible.builtin.systemd:
+    name: kea-ddns-kinit.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: __kea_ddns_kinit_timer | bool
+
+- name: Disable the GSS-TSIG TGT refresh timer when not wanted
+  ansible.builtin.systemd:
+    name: kea-ddns-kinit.timer
+    state: stopped
+    enabled: false
+  when:
+    - not (__kea_ddns_kinit_timer | bool)
+    - (ansible_facts.services | default({}))['kea-ddns-kinit.timer'] is defined

@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Refresh the GSS-TSIG TGT for kea-dhcp-ddns every {{ kea_ddns_gss_tsig_kinit_interval }}
+
+[Timer]
+# A failed first run (KDC unreachable at boot) waits for the next interval, so
+# the service waits for the network instead of racing it.
+OnBootSec=1min
+OnUnitActiveSec={{ kea_ddns_gss_tsig_kinit_interval }}
+
+[Install]
+WantedBy=timers.target

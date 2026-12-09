@@ -62,6 +62,9 @@
   - Firewall and Operations sections (rolling upgrades, health checks, backups, troubleshooting)
 - Validation that fails bad input before anything is changed: `kea_api_users` entries need a safe `user` and a non-empty `password`; `kea_krb5_realm` is required when `kea_krb5_manage` is true; at least one of `kea_dhcp4_enabled`, `kea_dhcp6_enabled`, `kea_ddns_enabled` must be on; HA peer addresses must be IPs when `kea_firewalld_ha_restrict_to_peers` restricts the rich rules; `kea_hook_host_cmds` and `kea_ddns_gss_tsig_enabled` are rejected with `kea_install_source: distro` on EL8/EL9; `kea_phpipam_api_urls` must cover every family in `kea_phpipam_subnet_map`; password files (Kea 1.9.0) and API or HA TLS (Kea 2.0) are rejected when the detected Kea is older.
 - The `default` scenario runs `kea_sysctl_manage: true` (the role's default), and `verify.yml` asserts the values in `/etc/sysctl.d/90-kea.conf`.
+- GSS-TSIG against Microsoft DNS:
+  - `kea_ddns_gss_tsig_ignore_bad_direction` (default `true`): Microsoft DNS answers updates with a signature strict direction verification rejects, so the hook reports `RESP_CORRUPT` instead of the server's real verdict. On Kea 3.2 and newer the role renders `ignore-bad-direction: true`; older Kea has no such parameter and the role leaves it out.
+  - `kea-ddns-kinit.service` / `.timer` refresh the hook's Kerberos ticket every 6h by default (`kea_ddns_gss_tsig_kinit_timer_enabled`, `kea_ddns_gss_tsig_kinit_interval`): AD tickets obtained from the keytab expire, and the hook does not fall back to the keytab when the credential cache is empty or expired.
 
 ### Fixed
 

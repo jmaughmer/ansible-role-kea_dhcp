@@ -504,6 +504,39 @@ Quote IPv6 addresses in YAML. Unquoted, an all-digit address such as `2001:0:0:0
    (`kea_ddns_gss_tsig_gss_replay_flag`). Set it to `true` for strict
    GSS-TSIG conformance against non-Microsoft servers.
 
+   Microsoft DNS also answers updates with a GSS signature that strict
+   direction verification rejects (invalid MIC, "Packet was replayed in wrong
+   direction"), so the hook reports `DHCP_DDNS_*_RESP_CORRUPT` instead of the
+   server's real verdict. Kea 3.2 added a global `ignore-bad-direction`
+   parameter for exactly this, and the role renders
+   `ignore-bad-direction: true` (`kea_ddns_gss_tsig_ignore_bad_direction`).
+   Trade-off: a response that fails verification in that one class is accepted
+   as valid, so a spoofed response in the same class would be trusted. Kea
+   before 3.2 has no such parameter and the role leaves it out. Set the
+   variable to `false` on Kea 3.2+ only where strict verification against
+   non-Microsoft servers matters.
+
+   AD tickets obtained from the keytab expire (Active Directory's default max
+   lifetime is 10h), and the hook's `gss_acquire_cred` does not fall back to
+   the keytab when the credential cache is empty or expired: it needs a live
+   TGT in the cache. Without one, every update fails until someone runs
+   `kinit` as the Kea user. The role therefore installs
+   `kea-ddns-kinit.timer`, which runs `kinit -k -t <keytab> <client principal>`
+   as the Kea user every 6h (`kea_ddns_gss_tsig_kinit_interval`; off with
+   `kea_ddns_gss_tsig_kinit_timer_enabled: false`, e.g. when something else
+   keeps the cache fresh). Check it with `systemctl list-timers
+   kea-ddns-kinit.timer` and `sudo -u <kea user> klist -e`.
+
+   One Microsoft DNS refusal is not fixable from the Kea side: a zone that
+   accepts secure updates still refuses an update that adds a record to a name
+   already carrying records owned by another principal — typically the host's
+   own computer account, which registers its A/AAAA records itself. The
+   service account can delete those records but not add alongside them. Pick
+   one owner per name: stop client self-registration (DHCP option 81 / GPO) so
+   Kea owns the records, or keep clients registering and leave those names out
+   of D2's scope. The DNS server's debug log states the refusal reason
+   verbatim when in doubt.
+
 Classic TSIG keys (`kea_ddns_tsig_keys`) are supported for BIND-style servers. Windows DNS does not support them.
 
 ### Clients that send no hostname (IP phones, printers, IoT)
