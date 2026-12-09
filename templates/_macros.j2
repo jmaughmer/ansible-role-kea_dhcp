@@ -200,15 +200,24 @@
 {%- endmacro -%}
 
 {#- Basic auth and TLS for the API, shared by kea-ctrl-agent and the daemons'
-    own HTTP sockets. Credentials are referenced by file: Kea 3.2 rejects
-    clear-text 'user'/'password' in clients ("use of clear text ... is NOT
-    SECURE"), and 'user-file' is understood by 3.0 as well, so this one
-    rendering covers both sides of the migration. -#}
+    own HTTP sockets. Kea 3.2 rejects clear-text 'user'/'password' in clients
+    ("use of clear text ... is NOT SECURE"); 'user-file' (stable since 2.2,
+    #2006) avoids that, so reference the username by file wherever the
+    installed Kea understands it. Older Kea has no such enforcement and must
+    get the clear-text form. __kea_version defaults to 3.0.0 when unknown,
+    mirroring the install.yml detection fallback. -#}
 {%- macro api_http_settings() -%}
 {%- set cfg = {} -%}
 {%- if kea_api_users | length > 0 -%}
 {%- set clients = [] -%}
-{%- for u in kea_api_users -%}{%- set _ = clients.append({"user-file": "kea-api-user-" ~ u.user, "password-file": "kea-api-password-" ~ u.user}) -%}{%- endfor -%}
+{%- set user_file = __kea_version | default('3.0.0') is version('2.2', '>=') -%}
+{%- for u in kea_api_users -%}
+{%- if user_file -%}
+{%- set _ = clients.append({"user-file": "kea-api-user-" ~ u.user, "password-file": "kea-api-password-" ~ u.user}) -%}
+{%- else -%}
+{%- set _ = clients.append({"user": u.user, "password-file": "kea-api-password-" ~ u.user}) -%}
+{%- endif -%}
+{%- endfor -%}
 {%- set cfg = cfg | combine({"authentication": {"type": "basic", "realm": kea_api_auth_realm, "directory": kea_config_dir, "clients": clients}}) -%}
 {%- endif -%}
 {%- if kea_api_tls_enabled | bool -%}
