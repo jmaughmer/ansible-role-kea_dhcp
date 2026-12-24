@@ -5,12 +5,16 @@
              + (m.legal_log_hook(kea_legal_log_base_name_v6) | from_json)
              + (m.ha_hook(kea_ha_dhcp6_port) | from_json)
              + kea_dhcp6_extra_hooks %}
+{% set interfaces6 = {"interfaces": kea_dhcp6_interfaces} %}
+{% if __kea_version | default('3.0.0') is version('2.1.5', '>=') %}
+{% set interfaces6 = interfaces6 | combine({
+  "service-sockets-max-retries": kea_interfaces_service_sockets_max_retries | int,
+  "service-sockets-retry-wait-time": kea_interfaces_service_sockets_retry_wait_time | int
+}) %}
+{% endif %}
+{% set client_classes6 = kea_dhcp6_client_classes + (m.pxe_v6_classes() | from_json) %}
 {% set cfg = {
-  "interfaces-config": {
-    "interfaces": kea_dhcp6_interfaces,
-    "service-sockets-max-retries": kea_interfaces_service_sockets_max_retries | int,
-    "service-sockets-retry-wait-time": kea_interfaces_service_sockets_retry_wait_time | int
-  },
+  "interfaces-config": interfaces6,
   "lease-database": kea_dhcp6_lease_database,
   "valid-lifetime": kea_dhcp6_valid_lifetime | int,
   "preferred-lifetime": kea_dhcp6_preferred_lifetime | int,
@@ -21,13 +25,15 @@
   "multi-threading": m.multi_threading('dhcp6', kea_dhcp6_lease_database, kea_dhcp6_thread_pool_size, kea_dhcp6_packet_queue_size) | from_json,
   "option-def": kea_dhcp6_option_def,
   "option-data": kea_dhcp6_option_data,
-  "client-classes": kea_dhcp6_client_classes + (m.pxe_v6_classes() | from_json),
   "reservations": kea_dhcp6_reservations,
   "subnet6": kea_dhcp6_subnets,
   "shared-networks": kea_dhcp6_shared_networks,
   "hooks-libraries": hooks,
   "loggers": m.loggers('kea-dhcp6', 'kea-dhcp6.log', kea_dhcp6_loggers, kea_dhcp6_extra_loggers) | from_json
 } %}
+{% if client_classes6 | length > 0 %}
+{%   set cfg = cfg | combine({"client-classes": client_classes6}) %}
+{% endif %}
 {% if kea_dhcp6_hosts_database | length > 0 %}
 {%   set cfg = cfg | combine({"hosts-database": kea_dhcp6_hosts_database}) %}
 {% endif %}

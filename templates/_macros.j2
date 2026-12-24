@@ -139,17 +139,21 @@
   "ddns-replace-client-name": kea_ddns_replace_client_name,
   "ddns-generated-prefix": kea_ddns_generated_prefix,
   "ddns-qualifying-suffix": kea_ddns_qualifying_suffix,
-  "ddns-update-on-renew": kea_ddns_update_on_renew | bool,
   "hostname-char-set": kea_hostname_char_set,
   "hostname-char-replacement": kea_hostname_char_replacement
 } -%}
-{%- if __kea_version is version('2.5.0', '>=') -%}
+{%- if __kea_version | default('3.0.0') is version('1.9.1', '>=') -%}
+{%- set cfg = cfg | combine({"ddns-update-on-renew": kea_ddns_update_on_renew | bool}) -%}
+{%- endif -%}
+{%- if __kea_version | default('3.0.0') is version('2.5.0', '>=') -%}
 {%- set cfg = cfg | combine({"ddns-conflict-resolution-mode": kea_ddns_conflict_resolution_mode}) -%}
-{%- else -%}
+{%- elif __kea_version | default('3.0.0') is version('1.9.1', '>=') -%}
 {%- set cfg = cfg | combine({"ddns-use-conflict-resolution": kea_ddns_conflict_resolution_mode in ['check-with-dhcid', 'check-exists-with-dhcid']}) -%}
 {%- endif -%}
 {%- if kea_ddns_ttl_percent is not none -%}
+{%- if __kea_version | default('3.0.0') is version('2.5.0', '>=') -%}
 {%- set cfg = cfg | combine({"ddns-ttl-percent": kea_ddns_ttl_percent | float}) -%}
+{%- endif -%}
 {%- endif -%}
 {%- endif -%}
 {{ cfg | to_json }}

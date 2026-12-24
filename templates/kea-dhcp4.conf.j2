@@ -7,13 +7,19 @@
              + (m.legal_log_hook(kea_legal_log_base_name_v4) | from_json)
              + (m.ha_hook(kea_ha_dhcp4_port) | from_json)
              + kea_dhcp4_extra_hooks %}
+{% set interfaces4 = {
+  "interfaces": kea_dhcp4_interfaces,
+  "dhcp-socket-type": kea_dhcp4_socket_type
+} %}
+{% if __kea_version | default('3.0.0') is version('2.1.5', '>=') %}
+{% set interfaces4 = interfaces4 | combine({
+  "service-sockets-max-retries": kea_interfaces_service_sockets_max_retries | int,
+  "service-sockets-retry-wait-time": kea_interfaces_service_sockets_retry_wait_time | int
+}) %}
+{% endif %}
+{% set client_classes4 = kea_dhcp4_client_classes + (m.pxe_v4_classes() | from_json) %}
 {% set cfg = {
-  "interfaces-config": {
-    "interfaces": kea_dhcp4_interfaces,
-    "dhcp-socket-type": kea_dhcp4_socket_type,
-    "service-sockets-max-retries": kea_interfaces_service_sockets_max_retries | int,
-    "service-sockets-retry-wait-time": kea_interfaces_service_sockets_retry_wait_time | int
-  },
+  "interfaces-config": interfaces4,
   "lease-database": kea_dhcp4_lease_database,
   "valid-lifetime": kea_dhcp4_valid_lifetime | int,
   "renew-timer": kea_dhcp4_renew_timer | int,
@@ -25,13 +31,15 @@
   "multi-threading": m.multi_threading('dhcp4', kea_dhcp4_lease_database, kea_dhcp4_thread_pool_size, kea_dhcp4_packet_queue_size) | from_json,
   "option-def": kea_dhcp4_option_def,
   "option-data": kea_dhcp4_option_data,
-  "client-classes": kea_dhcp4_client_classes + (m.pxe_v4_classes() | from_json),
   "reservations": kea_dhcp4_reservations,
   "subnet4": kea_dhcp4_subnets,
   "shared-networks": kea_dhcp4_shared_networks,
   "hooks-libraries": hooks,
   "loggers": m.loggers('kea-dhcp4', 'kea-dhcp4.log', kea_dhcp4_loggers, kea_dhcp4_extra_loggers) | from_json
 } %}
+{% if client_classes4 | length > 0 %}
+{%   set cfg = cfg | combine({"client-classes": client_classes4}) %}
+{% endif %}
 {% if kea_dhcp4_hosts_database | length > 0 %}
 {%   set cfg = cfg | combine({"hosts-database": kea_dhcp4_hosts_database}) %}
 {% endif %}

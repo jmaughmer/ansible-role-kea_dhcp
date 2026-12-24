@@ -1,0 +1,187 @@
+---
+- name: Prepare a local Kerberos realm
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Ensure the Kerberos service account exists
+      ansible.builtin.user:
+        name: krb5kdc
+        system: true
+        group: root
+        state: present
+        create_home: false
+        shell: /sbin/nologin
+
+    - name: Create Kerberos directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /etc/krb5kdc, owner: root, group: root, mode: "0755" }
+        - { path: /var/kerberos/krb5kdc, owner: krb5kdc, group: root, mode: "0700" }
+
+    - name: Write the local KDC configuration
+      ansible.builtin.copy:
+        content: |
+          [kdcdefaults]
+              kdc_ports = 88
+              kdc_tcp_ports = 88
+
+          [realms]
+              EXAMPLE.COM = {
+                  database_name = /var/kerberos/krb5kdc/principal
+                  key_stash_file = /var/kerberos/krb5kdc/.k5.EXAMPLE.COM
+                  master_key_type = aes256-cts-hmac-sha1-96
+                  supported_enctypes = aes256-cts-hmac-sha1-96:normal aes128-cts-hmac-sha1-96:normal
+                  default_principal_flags = +preauth
+              }
+        dest: /etc/krb5kdc/kdc.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Write the base Kerberos client configuration
+      ansible.builtin.copy:
+        content: |
+          [libdefaults]
+              default_realm = EXAMPLE.COM
+              dns_lookup_kdc = false
+              dns_lookup_realm = false
+              rdns = false
+
+          includedir /etc/krb5.conf.d
+        dest: /etc/krb5.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Initialize the local Kerberos database
+      ansible.builtin.command:
+        argv: [kdb5_util, create, -s, -r, EXAMPLE.COM, -P, molecule-master]
+        creates: /var/kerberos/krb5kdc/principal
+
+    - name: Ensure the Kea client principal exists
+      ansible.builtin.command:
+        argv: [kadmin.local, -q, "add_principal -randkey kea-ddns@EXAMPLE.COM"]
+      register: integration_client_add
+      changed_when: false
+      failed_when: false
+
+    - name: Ensure the DNS service principal exists
+      ansible.builtin.command:
+        argv: [kadmin.local, -q, "add_principal -randkey DNS/127.0.0.1@EXAMPLE.COM"]
+      register: integration_dns_add
+      changed_when: false
+      failed_when: false
+
+    - name: Check for an existing client keytab
+      ansible.builtin.stat:
+        path: /tmp/kea-ddns.keytab
+      register: integration_keytab
+
+    - name: Export the client keytab when needed
+      ansible.builtin.command:
+        argv: [kadmin.local, -q, "ktadd -k /tmp/kea-ddns.keytab -norandkey kea-ddns@EXAMPLE.COM"]
+      when: not integration_keytab.stat.exists
+      register: integration_keytab_export
+
+    - name: Check the exported keytab
+      ansible.builtin.stat:
+        path: /tmp/kea-ddns.keytab
+      register: integration_keytab_after
+
+    - name: Assert the keytab was created
+      ansible.builtin.assert:
+        that: integration_keytab_after.stat.exists
+        fail_msg: "{{ integration_client_add }} {{ integration_dns_add }} {{ integration_keytab_export }}"
+
+    - name: Start the local KDC
+      ansible.builtin.systemd:
+        name: krb5kdc
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Read the generated keytab for the role
+      ansible.builtin.slurp:
+        src: /tmp/kea-ddns.keytab
+      register: integration_keytab_content
+
+    - name: Pass the keytab to the role without printing it
+      ansible.builtin.set_fact:
+        __integration_keytab_b64: "{{ integration_keytab_content.content }}"
+      changed_when: false
+
+- name: Converge Kea with the local integration fixtures
+  hosts: all
+  vars:
+    kea_install_source: distro
+    kea_manage_repo: false
+    kea_epel_manage: false
+    kea_api_mode: daemon
+    kea_api_enabled: true
+    kea_api_users:
+      - { user: admin, password: molecule-secret }
+    kea_dhcp4_enabled: true
+    kea_dhcp6_enabled: false
+    kea_ddns_enabled: true
+    kea_dhcp4_interfaces: ["*"]
+    kea_dhcp4_subnets:
+      - id: 1
+        subnet: 192.0.2.0/24
+        pools: [{ pool: 192.0.2.100 - 192.0.2.200 }]
+    kea_hosts_database:
+      type: mysql
+      name: kea
+      host: 127.0.0.1
+      port: 3306
+      user: kea
+      password: kea-test-password
+    kea_db_init: true
+    kea_phpipam_sync_enabled: true
+    kea_phpipam_url: http://127.0.0.1:18080
+    kea_phpipam_token: molecule
+    kea_phpipam_verify_tls: false
+    kea_phpipam_subnet_map:
+      - { phpipam_subnet_id: 7, kea_subnet_id: 1, family: 4 }
+    kea_phpipam_max_deletes: 2
+    kea_phpipam_api_urls:
+      dhcp4: http://127.0.0.1:8004/
+    kea_phpipam_api_user: admin
+    kea_phpipam_api_password: molecule-secret
+    kea_phpipam_api_verify_tls: false
+    kea_ddns_send_updates: false
+    kea_ddns_dns_servers:
+      - { ip-address: 127.0.0.1, port: 53 }
+    kea_ddns_forward_domains:
+      - { name: example.com. }
+    kea_ddns_reverse_domains:
+      - { name: 2.0.192.in-addr.arpa. }
+    kea_ddns_gss_tsig_enabled: true
+    kea_ddns_gss_tsig_server_principal: DNS/127.0.0.1@EXAMPLE.COM
+    kea_ddns_gss_tsig_client_principal: kea-ddns@EXAMPLE.COM
+    kea_ddns_gss_tsig_kinit_principal: kea-ddns@EXAMPLE.COM
+    kea_ddns_gss_tsig_keytab_b64: "{{ __integration_keytab_b64 }}"
+    kea_ddns_gss_tsig_credentials_cache: "FILE:/tmp/kea-ddns.ccache"
+    kea_ddns_gss_tsig_kinit_timer_enabled: true
+    kea_ddns_gss_tsig_servers:
+      - id: local
+        ip-address: 127.0.0.1
+        port: 53
+        server-principal: DNS/127.0.0.1@EXAMPLE.COM
+        client-principal: kea-ddns@EXAMPLE.COM
+    kea_krb5_manage: true
+    kea_krb5_realm: EXAMPLE.COM
+    kea_krb5_kdcs: [127.0.0.1]
+    kea_firewalld_manage: false
+    kea_fapolicyd_manage: false
+    kea_sysctl_manage: false
+    kea_systemd_override_manage: false
+    kea_selinux_manage: false
+  tasks:
+    - name: Include the role
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp

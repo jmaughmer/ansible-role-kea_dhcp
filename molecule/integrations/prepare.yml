@@ -1,0 +1,119 @@
+---
+- ansible.builtin.import_playbook: ../default/prepare.yml
+
+- name: Install local integration fixtures
+  hosts: all
+  tasks:
+    - name: Install database, Kerberos and mock API dependencies
+      ansible.builtin.dnf:
+        name:
+          - mariadb-server
+          - mariadb
+          - python3-PyMySQL
+          - krb5-server
+        state: present
+
+    - name: Start MariaDB
+      ansible.builtin.systemd:
+        name: mariadb
+        state: started
+        enabled: true
+
+    - name: Wait for MariaDB
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 3306
+        timeout: 30
+
+    - name: Create the Kea hosts database and user
+      ansible.builtin.command:
+        argv:
+          - mariadb
+          - -uroot
+          - --protocol=socket
+          - -e
+          - >-
+            CREATE DATABASE IF NOT EXISTS kea;
+            CREATE USER IF NOT EXISTS 'kea'@'localhost' IDENTIFIED BY 'kea-test-password';
+            ALTER USER 'kea'@'localhost' IDENTIFIED BY 'kea-test-password';
+            GRANT ALL PRIVILEGES ON kea.* TO 'kea'@'localhost';
+            CREATE USER IF NOT EXISTS 'kea'@'127.0.0.1' IDENTIFIED BY 'kea-test-password';
+            ALTER USER 'kea'@'127.0.0.1' IDENTIFIED BY 'kea-test-password';
+            GRANT ALL PRIVILEGES ON kea.* TO 'kea'@'127.0.0.1';
+            FLUSH PRIVILEGES;
+      changed_when: false
+
+    - name: Read back the Kea database users
+      ansible.builtin.command:
+        argv:
+          - mariadb
+          - -uroot
+          - --protocol=socket
+          - --batch
+          - --skip-column-names
+          - -e
+          - "SELECT CONCAT(User, '@', Host) FROM mysql.user WHERE User = 'kea' ORDER BY Host;"
+      register: integration_db_users
+      changed_when: false
+
+    - name: Assert the database users exist
+      ansible.builtin.assert:
+        that:
+          - "'kea@127.0.0.1' in integration_db_users.stdout"
+          - "'kea@localhost' in integration_db_users.stdout"
+        fail_msg: "{{ integration_db_users.stdout }} {{ integration_db_users.stderr }}"
+
+    - name: Verify the Kea database credentials
+      ansible.builtin.command:
+        argv: [mariadb, -ukea, --protocol=socket, -e, "SELECT 1;"]
+      environment:
+        MYSQL_PWD: kea-test-password
+      changed_when: false
+
+    - name: Create the fixture directory
+      ansible.builtin.file:
+        path: /usr/local/libexec
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the mock phpIPAM API
+      ansible.builtin.copy:
+        src: files/phpipam_mock.py
+        dest: /usr/local/libexec/kea-phpipam-mock.py
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the mock API unit
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Description=Local phpIPAM API fixture
+          After=network.target
+
+          [Service]
+          Type=simple
+          ExecStart=/usr/bin/python3 /usr/local/libexec/kea-phpipam-mock.py
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+        dest: /etc/systemd/system/kea-phpipam-mock.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Start the mock API
+      ansible.builtin.systemd:
+        name: kea-phpipam-mock
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Wait for the mock API
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 18080
+        timeout: 30

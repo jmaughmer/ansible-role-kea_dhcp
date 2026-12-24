@@ -33,6 +33,8 @@ ansible-galaxy collection install -r requirements.yml
 | `isc` (default) | ISC Cloudsmith, `kea_isc_repo_series: "3-0"` | Kea 3.x. From 3.0, every hook (HA, host_cmds, GSS-TSIG, legal log) is open source; all but GSS-TSIG ship in `isc-kea-hooks`, and the role installs the separate `isc-kea-gss-tsig` package when `kea_ddns_gss_tsig_enabled` is true. |
 | `distro` | EPEL (EL8/9), AppStream (EL10) | EL10: AppStream's Kea 3.0, with every hook in `kea-hooks`. EL8/EL9: EPEL's Kea 1.8 / 2.6, without `host_cmds`, GSS-TSIG or ping check, so set `kea_hook_host_cmds: false`, and the API stays on kea-ctrl-agent. On EL8's Kea 1.8 the tuning and API features that need newer Kea are left out of the configuration or rejected: the reservation lookups `kea_reservations_global` / `_in_subnet` / `_out_of_pool` need 1.9.1, `kea_cache_threshold` needs 1.9.4, `kea_parked_packet_limit` needs 2.1.1 and `kea_early_global_reservations_lookup` needs 2.1.4; API and HA password files (`kea_api_users`, `kea_ha_basic_auth_user`) need 1.9.0, and TLS for the API or HA (`kea_api_tls_enabled`, `kea_ha_tls_enabled`) needs 2.0 or newer. |
 
+The interface service-socket retry settings are emitted only on Kea 2.1.5 and newer. DDNS `ddns-update-on-renew` and the legacy conflict-resolution switch need 1.9.1 or newer; the newer conflict-resolution mode and TTL percentage need 2.5.0 or newer. Older configurations omit those keys instead of sending parameters the daemon rejects.
+
 If you mirror the repository (Satellite, Pulp, Artifactory), set `kea_manage_repo: false`.
 
 ## Quick start
@@ -361,7 +363,7 @@ Certificates and keys for the API and HA come from `ssl_certificates`, the list 
 
 - The API uses `kea_api_tls_certificate` if you set it, then the entry named after the host's FQDN, then the first entry. HA uses `kea_ha_tls_certificate`, which defaults to the API's choice. If HA uses a different entry, also set `kea_ha_tls_cert_file` and `kea_ha_tls_key_file`.
 - Only entries in use are written, as `/etc/kea/tls/<name>.crt` (0644) and `<name>.key` (`root:kea` 0640). `kea_api_tls_cert_file`, `kea_api_tls_key_file` and the HA paths link to them.
-- Put any intermediate certificates in `certificate.content`, after the server certificate. `ssl_certificates` has no CA field, so CAs stay in `kea_api_tls_ca_content` and `kea_ha_tls_ca_content`.
+- Put any intermediate certificates in `certificate.content`, after the server certificate. `ssl_certificates` has no CA field, so CAs stay in `kea_api_tls_ca_content` and `kea_ha_tls_ca_content`. Identical API/HA CA entries are deduplicated; if both listeners name the same CA file with different contents, the role stops and asks for a distinct `kea_ha_tls_ca_file`.
 - Encrypt each key with Ansible Vault (`ansible-vault encrypt_string --stdin-name content < server.key`). Before writing anything, the role checks that each certificate and key are valid PEM, the key has no passphrase, the key belongs to the certificate, and the certificate hasn't expired. If a check fails, the run stops with the existing files and running Kea untouched. Keys stay out of the output, including with `-vvv` and `--diff`.
 - If the list is empty, the role writes no certificates and expects something else to put the files at those paths.
 
@@ -398,7 +400,9 @@ The sync uses the dhcp4 and dhcp6 API URLs that match `kea_api_mode`. Set `kea_p
 - **Deletions.** With `kea_phpipam_delete_missing` (the default), reservations whose address is gone from phpIPAM are removed. Three guards stop a phpIPAM fault from wiping Kea:
   - A subnet that phpIPAM does not know is an error, not an empty list.
   - If phpIPAM returns no addresses at all for a subnet, the sync refuses to remove every reservation in it, unless `kea_phpipam_allow_empty_source: true`.
-  - `kea_phpipam_max_deletes` caps removals per subnet and run.
+  - `kea_phpipam_max_deletes` caps all removals per subnet and run, including reservations deleted and re-added because an address or hostname changed.
+
+  DHCPv6 addresses belonging to one MAC are combined into one reservation's `ip-addresses` list. Conflicting duplicate records in Kea, and multiple different IPv4 addresses for one MAC (which DHCPv4 cannot represent in one reservation), are errors rather than silent last-one-wins updates. A non-advancing or inconsistent API pagination response also fails the run instead of reconciling a partial list.
 
   A refused subnet is logged, makes the run fail (visible with `systemctl status kea-phpipam-sync`), and leaves Kea unchanged.
 
@@ -469,6 +473,8 @@ kea_ddns_reverse_domains:
 
 Quote IPv6 addresses in YAML. Unquoted, an all-digit address such as `2001:0:0:0:0:0:0:53` is read as a base-60 number, and one ending in `::` breaks a `{ }` mapping.
 
+The reverse zone's prefix must contain the subnet you serve: Kea matches each update to the reverse zone whose prefix covers the address, and writes the PTR at the address's full depth inside that zone. A `/48` zone entry therefore covers every `/64` (and any smaller prefix) within it — one entry is enough, no matter how many subnets you serve from the zone. A subnet that falls outside every reverse zone of its family gets no PTR record; the role fails at deploy time instead of letting the updates go nowhere, so check the zone name's prefix against your `kea_dhcp6_subnets` (2620:11d:3001:5000::/64 lives in the 2620:11d:3001::/48 zone `1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.`, not in `3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.`, which is 2620:11d:3003::/48).
+
 **Zones set to "Nonsecure and secure"** work as shown above.
 
 **Zones set to "Secure only"**, the AD-integrated default, need GSS-TSIG:
@@ -524,8 +530,12 @@ Quote IPv6 addresses in YAML. Unquoted, an all-digit address such as `2001:0:0:0
    `kea-ddns-kinit.timer`, which runs `kinit -k -t <keytab> <client principal>`
    as the Kea user every 6h (`kea_ddns_gss_tsig_kinit_interval`; off with
    `kea_ddns_gss_tsig_kinit_timer_enabled: false`, e.g. when something else
-   keeps the cache fresh). Check it with `systemctl list-timers
-   kea-ddns-kinit.timer` and `sudo -u <kea user> klist -e`.
+   keeps the cache fresh). The unit sets `KRB5CCNAME` to
+   `kea_ddns_gss_tsig_credentials_cache`, so the renewal lands in the cache
+   the hook reads. Check it with `systemctl list-timers
+   kea-ddns-kinit.timer` and
+   `sudo -u <kea user> KRB5CCNAME=FILE:<kea_lib_dir>/kea-ddns.ccache klist -e`
+   (a plain `klist -e` shows the default cache, not the hook's). The unit grants write access to the cache's parent directory (or shared `/tmp`) despite `ProtectSystem=strict`, and does not private-mount `/tmp` when the daemon needs to share it. The timer runs only when DDNS and GSS-TSIG are both enabled. Each DNS server can have its own `server-principal` and `client-principal`; global values are optional fallbacks, while an active kinit timer uses an explicit `kea_ddns_gss_tsig_kinit_principal`, the global client-principal fallback, or one common per-server client principal; different per-server client principals require an explicit kinit principal.
 
    One Microsoft DNS refusal is not fixable from the Kea side: a zone that
    accepts secure updates still refuses an update that adds a record to a name
@@ -651,7 +661,7 @@ When firewalld is running (`kea_firewalld_manage`, zone `kea_firewalld_zone`):
 - The `dhcp` and `dhcpv6` services are allowed for the enabled families.
 - The API ports are opened to the zone when `kea_api_host` is not a loopback address (`kea_firewalld_open_api`).
 - HA ports accept only the peers' addresses, through rich rules (`kea_firewalld_ha_restrict_to_peers`).
-- With `kea_firewalld_remove_stale` (the default), the role also removes what it no longer needs. Examples are kea-ctrl-agent's port after the API moves to the daemons, an old API port, and the rule for a former HA peer. It leaves a port alone if another service is now listening on it.
+- With `kea_firewalld_remove_stale` (the default), the role also removes what it no longer needs. Examples are kea-ctrl-agent's port after the API moves to the daemons, an old API port, the rule for a former HA peer, and `dhcp`/`dhcpv6` after the corresponding DHCP family is disabled. It leaves a port alone if another service is now listening on it.
 
 ## SELinux, fapolicyd and FIPS
 
@@ -750,6 +760,14 @@ before `verify.yml` checks every daemon, the API answers, the configuration, the
 file and the fapolicyd trust file. The
 sequence is destroy → syntax → create → prepare → converge → idempotence → verify → destroy.
 
+The focused `integrations` scenario uses one EL10 VM with local MariaDB, mock phpIPAM and
+Kerberos KDC fixtures. It exercises SQL-backed reservation reconciliation, the phpIPAM sync
+service, GSS-TSIG rendering, and a real kinit/klist/kvno cycle without external credentials:
+
+```bash
+/root/labnet/mlab test -s integrations
+```
+
 Tests run on the lab's molecule control machine: `molecule`, `molecule-proxmox` and the role's
 collections are preinstalled there, and the driver's connection secrets and SSH key live only in
 its own config files. Nothing lab-specific is in this repo beyond the fleet template names and
@@ -773,17 +791,24 @@ directory) per run:
 ```
 
 Lint with `yamllint .` and `ansible-lint` (configured by [`.yamllint`](.yamllint) and
-[`.ansible-lint`](.ansible-lint)). There is no CI; run the lint and Molecule from the control
-machine.
+[`.ansible-lint`](.ansible-lint)). GitHub Actions runs the offline tests, syntax check, and both
+linters; Proxmox Molecule remains a lab-only test. When the local checkout differs from the CT
+clone, use the Test Lab project's `run-molecule.sh` wrapper to synchronize and verify an isolated
+copy before invoking `mlab`. Logic that does not need a VM — the DDNS
+zone-name and reverse-zone coverage assertions, the role-level assert scenarios (including the
+API authentication rule), the conditional template rendering and the phpIPAM sync's pagination
+guard — runs offline with `tests/run-all.sh`: ansible-core and python3 only, no lab, no
+collections, no root. See [`tests/README.md`](tests/README.md) for what each file covers. Run
+the lint and Molecule from the control machine.
 
 Not covered by the scenario: the HA topologies — hot-standby with failover, load-balancing and
 passive-backup modes (the removed `ha`/`ha-lb`/`ha-backup` scenarios); the kea-ctrl-agent to
 daemon-API migration on a live host (`migrate`) and the ctrl-agent API mode itself (`el8`); the
-MariaDB lease/hosts databases, kea_db_init and the phpIPAM sync with its deletion guards against
-a mock phpIPAM (`integration`); Kea from AppStream rather than ISC packages (`distro`); the
-supplied-certificate path with vaulted test keys (`provided`); the EL8-on-ansible-core-2.16 pin;
-and fapolicyd enforcement, GSS-TSIG against Active Directory, PostgreSQL databases and EPEL's
-older Kea, none of which the container matrix covered either.
+MariaDB lease databases, Kea from AppStream rather than ISC packages (`distro`), the
+supplied-certificate path with vaulted test keys (`provided`), and the EL8-on-ansible-core-2.16
+pin. Fapolicyd enforcement, GSS-TSIG against Active Directory (the integrations scenario uses a
+local KDC instead), PostgreSQL databases and EPEL's older Kea remain uncovered by the container
+matrix.
 
 ## License
 

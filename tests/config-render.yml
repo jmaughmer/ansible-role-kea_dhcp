@@ -1,0 +1,150 @@
+---
+# Version-gated DHCP and DDNS configuration keys. No Kea binary or collections
+# are needed: validation is disabled and the rendered text is checked directly.
+- name: Render version-gated Kea configuration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../defaults/main.yml"
+    - "{{ playbook_dir }}/../vars/main.yml"
+  vars:
+    ansible_facts:
+      distribution: RedHat
+      distribution_major_version: "8"
+      fqdn: kea1.example.com
+  tasks:
+    - name: Render DHCP configurations for each compatibility version
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/kea-dhcp{{ item.family }}.conf.j2"
+        dest: "{{ out_dir }}/dhcp{{ item.family }}-{{ item.version }}.conf"
+        mode: "0600"
+      loop:
+        - { family: 4, version: "1.8.2" }
+        - { family: 6, version: "1.8.2" }
+        - { family: 4, version: "2.1.5" }
+        - { family: 6, version: "2.1.5" }
+        - { family: 4, version: "2.5.0" }
+      vars:
+        __kea_version: "{{ item.version }}"
+        __kea_api_daemon: false
+        __kea_ctrl_agent_active: false
+        kea_api_enabled: false
+        kea_ddns_enabled: true
+        kea_ddns_ttl_percent: 50
+        kea_dhcp4_interfaces: [ens192]
+        kea_dhcp6_interfaces: [ens192]
+        kea_dhcp4_subnets: []
+        kea_dhcp6_subnets: []
+        kea_validate_config: false
+
+    - name: Assert empty client classes are omitted
+      ansible.builtin.assert:
+        that:
+          - "'client-classes' not in empty_v4"
+          - "'client-classes' not in empty_v6"
+        fail_msg: "An empty client-classes list is not accepted by older Kea parsers"
+        quiet: true
+      vars:
+        empty_v4: "{{ lookup('file', out_dir ~ '/dhcp4-2.5.0.conf') }}"
+        empty_v6: "{{ lookup('file', out_dir ~ '/dhcp6-2.1.5.conf') }}"
+
+    - name: Render a non-empty DHCPv4 client class
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/kea-dhcp4.conf.j2"
+        dest: "{{ out_dir }}/dhcp4-with-class.conf"
+        mode: "0600"
+      vars:
+        __kea_version: "3.0.0"
+        kea_dhcp4_client_classes:
+          - { name: test-class, test: "true" }
+        kea_validate_config: false
+
+    - name: Assert non-empty client classes are retained
+      ansible.builtin.assert:
+        that:
+          - "'client-classes' in with_class"
+          - "'test-class' in with_class"
+        fail_msg: "A configured client class was omitted"
+        quiet: true
+      vars:
+        with_class: "{{ lookup('file', out_dir ~ '/dhcp4-with-class.conf') }}"
+
+    - name: Assert old Kea does not receive newer keys
+      ansible.builtin.assert:
+        that:
+          - "'service-sockets-max-retries' not in old_v4"
+          - "'service-sockets-retry-wait-time' not in old_v4"
+          - "'service-sockets-max-retries' not in old_v6"
+          - "'ddns-update-on-renew' not in old_v4"
+          - "'ddns-use-conflict-resolution' not in old_v4"
+          - "'ddns-conflict-resolution-mode' not in old_v4"
+          - "'ddns-ttl-percent' not in old_v4"
+        fail_msg: "Kea 1.8 output contains a newer parameter"
+        quiet: true
+      vars:
+        old_v4: "{{ lookup('file', out_dir ~ '/dhcp4-1.8.2.conf') }}"
+        old_v6: "{{ lookup('file', out_dir ~ '/dhcp6-1.8.2.conf') }}"
+
+    - name: Assert intermediate Kea receives only its supported keys
+      ansible.builtin.assert:
+        that:
+          - "'service-sockets-max-retries' in mid_v4"
+          - "'service-sockets-retry-wait-time' in mid_v6"
+          - "'ddns-update-on-renew' in mid_v4"
+          - "'ddns-use-conflict-resolution' in mid_v4"
+          - "'ddns-conflict-resolution-mode' not in mid_v4"
+          - "'ddns-ttl-percent' not in mid_v4"
+        fail_msg: "Kea 2.1.5 output has an incorrect compatibility gate"
+        quiet: true
+      vars:
+        mid_v4: "{{ lookup('file', out_dir ~ '/dhcp4-2.1.5.conf') }}"
+        mid_v6: "{{ lookup('file', out_dir ~ '/dhcp6-2.1.5.conf') }}"
+
+    - name: Assert Kea 2.5 receives the newer DDNS keys
+      ansible.builtin.assert:
+        that:
+          - "'ddns-conflict-resolution-mode' in new_v4"
+          - "'ddns-ttl-percent' in new_v4"
+          - "'ddns-use-conflict-resolution' not in new_v4"
+        fail_msg: "Kea 2.5 output has an incorrect DDNS compatibility gate"
+        quiet: true
+      vars:
+        new_v4: "{{ lookup('file', out_dir ~ '/dhcp4-2.5.0.conf') }}"
+
+    - name: Render DDNS with per-server principals and empty globals
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/kea-dhcp-ddns.conf.j2"
+        dest: "{{ out_dir }}/ddns-per-server-principals.conf"
+        mode: "0600"
+      vars:
+        __kea_version: "3.0.0"
+        kea_ddns_enabled: true
+        kea_ddns_gss_tsig_enabled: true
+        kea_ddns_gss_tsig_server_principal: ""
+        kea_ddns_gss_tsig_client_principal: ""
+        kea_ddns_gss_tsig_servers:
+          - id: dc1
+            ip-address: 192.0.2.53
+            server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
+            client-principal: kea-ddns@CORP.EXAMPLE.COM
+        kea_ddns_gss_tsig_credentials_cache: ""
+        kea_ddns_gss_tsig_keytab_path: /etc/kea/kea-ddns.keytab
+        kea_ddns_gss_tsig_kinit_principal: kea-ddns@CORP.EXAMPLE.COM
+        kea_ddns_gss_tsig_gss_replay_flag: false
+        kea_ddns_gss_tsig_ignore_bad_direction: true
+        kea_ddns_dns_servers: []
+        kea_validate_config: false
+
+    - name: Assert per-server principals need no empty global keys
+      ansible.builtin.assert:
+        that:
+          - "'DNS/dc1.corp.example.com@CORP.EXAMPLE.COM' in gss"
+          - "'kea-ddns@CORP.EXAMPLE.COM' in gss"
+          - "'server-principal\": \"\"' not in gss"
+          - "'client-principal\": \"\"' not in gss"
+          - "'credentials-cache' not in gss"
+        fail_msg: "Per-server GSS-TSIG rendering contains an empty global parameter"
+        quiet: true
+      vars:
+        gss: "{{ lookup('file', out_dir ~ '/ddns-per-server-principals.conf') }}"

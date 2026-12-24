@@ -1,0 +1,48 @@
+---
+- name: Verify the kea-admin password environment
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    test_log: /tmp/kea-database-schema-test.log
+    __kea_db:
+      type: mysql
+      name: kea
+      host: 127.0.0.1
+      port: 3306
+      user: kea
+      password: test-secret
+    __kea_db_backend_args:
+      mysql: [mysql]
+  environment:
+    PATH: "{{ playbook_dir }}/fake-bin:/usr/local/bin:/usr/bin:/bin"
+    TEST_LOG: "{{ test_log }}"
+  tasks:
+    - name: Remove the old environment log and state
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ test_log }}"
+        - "{{ test_log }}.initialized"
+
+    - name: Run the real schema tasks with a fake kea-admin
+      ansible.builtin.import_tasks: ../tasks/database_schema.yml
+
+    - name: Read the recorded environment
+      ansible.builtin.slurp:
+        src: "{{ test_log }}"
+      register: database_environment
+
+    - name: Assert kea-admin and its client receive the password
+      ansible.builtin.assert:
+        that: "'test-secret|test-secret' in (database_environment.content | b64decode)"
+        quiet: true
+
+    - name: Remove the environment log and state
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ test_log }}"
+        - "{{ test_log }}.initialized"

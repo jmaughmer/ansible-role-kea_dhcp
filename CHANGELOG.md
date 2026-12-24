@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixes
+
+- phpIPAM sync now preserves every DHCPv6 address for a MAC, rejects ambiguous duplicate records, counts replacements against `max_deletes`, and fails rather than returning a partial pagination walk.
+- GSS-TSIG kinit units now grant write access to their cache paths, run only with DDNS enabled, and support per-server principals without requiring empty global fallbacks.
+- Kea 1.8-compatible configuration omits newer service-socket and DDNS parameters; config-only runs detect the installed version instead of assuming Kea 3.x API mode.
+- API and HA CA path collisions are rejected, and stale `dhcp`/`dhcpv6` firewalld services are removed when their families are disabled.
+- SQL schema initialization now supplies `KEA_ADMIN_DB_PASSWORD` as well as the client password variables, so `kea-admin` no longer authenticates with an empty password.
+- DHCP configurations omit empty `client-classes` lists for Kea parsers that reject them (upstream issue #4453); non-empty PXE and user-defined classes are still rendered.
+
 ### Upgrade notes (action needed)
 
 - **TLS certificates and keys come from `ssl_certificates`,** the list the Apache, phpIPAM and MariaDB roles also read. It replaces `kea_api_tls_cert_content`, `kea_api_tls_key_content`, `kea_ha_tls_cert_content`, `kea_ha_tls_key_content` and the `kea_ctrl_agent_tls_cert_content` and `_key_content` names. A run that still sets one of them fails and says so. CAs stay in `kea_api_tls_ca_content` and `kea_ha_tls_ca_content`. Files you put at `kea_api_tls_cert_file` and `kea_api_tls_key_file` yourself keep working while the list is empty.
@@ -41,14 +50,17 @@
 ### Removed
 
 - The standalone Molecule scenarios (`ha`, `ha-lb`, `ha-backup`, `migrate`, `integration`,
-  `distro`, `provided` and `el8`) are not shipped; only `molecule/default` is included,
-  covering the base role on EL9 and EL10. The paths they covered (the HA topologies, the
-  ctrl-agent migration, SQL databases and phpIPAM sync against a live instance, AppStream
-  Kea, supplied certificates) are listed under "Not covered by the scenario" in the README.
+  `distro`, `provided` and `el8`) are not shipped. `molecule/default` covers the base role on
+  EL9 and EL10, while the focused `molecule/integrations` scenario covers SQL-backed phpIPAM
+  reconciliation and GSS-TSIG with local fixtures. The other removed paths are listed under
+  "Not covered by the scenario" in the README.
 
 ### Added
 
 - `kea_api_mode` (`auto`, `daemon`, `ctrl_agent`) and the per-daemon API ports `kea_api_dhcp4_port`, `kea_api_dhcp6_port`, `kea_api_ddns_port`.
+- An offline test suite in `tests/` (`tests/run-all.sh`): unit playbooks for the DDNS zone-name and reverse-zone coverage assertions, role-level scenarios for `tasks/assert.yml` (the coverage and format asserts fire with a usable message; the API-authentication assert rejects a network-reachable host without users and accepts loopback and `::ffff:127.0.0.1`), rendering checks for the systemd drop-in escaping and the kinit unit's credential cache, and mocked pagination tests for the phpIPAM sync. Needs only ansible-core and python3 — no lab, collections or root; the Molecule scenario still covers the live behaviour.
+- A GitHub Actions workflow runs the offline suite, YAML and Ansible lint, and syntax checks.
+  The `molecule/integrations` scenario adds live MariaDB, mock phpIPAM and local KDC coverage.
 - HTTPS between HA peers, with client certificates required by default (`kea_ha_tls_*`).
 - A port check before anything is configured: the role fails if another service already listens on a port Kea needs, or if two Kea ports collide (`kea_port_check`).
 - `kea_db_init` creates or upgrades every MySQL / PostgreSQL database Kea uses (the lease and hosts databases of both families), not only `kea_hosts_database`. It installs the database client that `kea-admin` needs.
@@ -61,6 +73,7 @@
   - default gateway, DNS servers, domain name and search list, for both families
   - Firewall and Operations sections (rolling upgrades, health checks, backups, troubleshooting)
 - Validation that fails bad input before anything is changed: `kea_api_users` entries need a safe `user` and a non-empty `password`; `kea_krb5_realm` is required when `kea_krb5_manage` is true; at least one of `kea_dhcp4_enabled`, `kea_dhcp6_enabled`, `kea_ddns_enabled` must be on; HA peer addresses must be IPs when `kea_firewalld_ha_restrict_to_peers` restricts the rich rules; `kea_hook_host_cmds` and `kea_ddns_gss_tsig_enabled` are rejected with `kea_install_source: distro` on EL8/EL9; `kea_phpipam_api_urls` must cover every family in `kea_phpipam_subnet_map`; password files (Kea 1.9.0) and API or HA TLS (Kea 2.0) are rejected when the detected Kea is older.
+- DDNS validation: zone names must be fully qualified (trailing dot) and well-formed — forward zones are domain names, IPv4 reverse zones carry one octet per label, IPv6 reverse zones one nibble per label — and every subnet of a family that has reverse zones must fall within at least one of them. Kea matches DDNS updates to reverse zones by prefix, so a subnet outside every configured zone (e.g. a /64 whose nibbles do not fall under the /48 zone) silently gets no PTR records; the role now fails on it instead.
 - The `default` scenario runs `kea_sysctl_manage: true` (the role's default), and `verify.yml` asserts the values in `/etc/sysctl.d/90-kea.conf`.
 - GSS-TSIG against Microsoft DNS:
   - `kea_ddns_gss_tsig_ignore_bad_direction` (default `true`): Microsoft DNS answers updates with a signature strict direction verification rejects, so the hook reports `RESP_CORRUPT` instead of the server's real verdict. On Kea 3.2 and newer the role renders `ignore-bad-direction: true`; older Kea has no such parameter and the role leaves it out.
@@ -68,6 +81,13 @@
 
 ### Fixed
 
+- **The API authentication assertion was inverted.** It failed a loopback `kea_api_host` without `kea_api_users` — the safe default — while passing a non-loopback one without users, the case it exists to catch. Molecule never hit it because its scenario always sets `kea_api_users`.
+- **The GSS-TSIG TGT refresh timer renewed a credential cache nothing read.** `kea-ddns-kinit.service` ran `kinit` without `KRB5CCNAME`, so the renewed ticket landed in the default `/tmp` cache — hidden from the daemon by `PrivateTmp=yes` — while the hook reads `kea_ddns_gss_tsig_credentials_cache` (`FILE:/var/lib/kea/kea-ddns.ccache` by default). The unit now sets `KRB5CCNAME` to that cache (keeping `PrivateTmp`), and drops `PrivateTmp` when the cache is empty so the hook's default cache is the one kinit fills. The README's `klist` check names the cache too.
+- **The phpIPAM sync could loop forever paging Kea reservations.** `reservation-get-page` walks pages with a `source-index`/`from` cursor; a last page whose response carried no `next` (or repeated the cursor just used) reset the walk to the first page and re-fetched it endlessly, growing the host list. The sync now remembers the cursors it has seen and stops when a response points back at one.
+- **Removed users and features left their files behind.** Deleting or renaming a `kea_api_users` entry left `kea-api-password-*`/`kea-api-user-*` in `/etc/kea`; turning `kea_ha_basic_auth_user` off left `kea-ha-password`; turning GSS-TSIG off left the `kea-ddns-kinit` units installed (the timer was stopped and disabled, but the files stayed). All three are cleaned up now, with a `daemon-reload` after the unit removal so the service tasks see a consistent unit list.
+- **A run limited to `kea_config` (or another later tag) crashed on undefined facts.** The account, version and API-mode facts come from `install.yml`; `config.yml` now seeds fallbacks when they are missing, so a tag-limited run on an already-installed host works instead of failing with raw Jinja errors. The README still advises including `kea_install` when limiting runs.
+- **`kea_systemd_environment` values were written into the systemd drop-in unescaped.** A value containing `"`, `\`, `$` or a backtick produced an invalid unit; the template now escapes those four the way systemd.syntax expects inside double quotes.
+- Molecule verify: a missing Kea unit now fails as a clean assertion naming the service and its state instead of a raw `KeyError`, and the API URLs follow `kea_api_*_port` / `kea_ctrl_agent_port` overrides instead of hardcoding the default ports.
 - `kea_install_source: distro` failed on EL10: AppStream's Kea 3.0 rejects control sockets under `/run/kea`. The role now uses `/var/run/kea` for every install source, which EPEL's Kea on EL8/EL9 also accepts.
 - Template tasks no longer print database passwords and TSIG secrets under `--diff`.
 - Re-runs no longer contact ISC's Cloudsmith repository to check the repository file, so a slow or unreachable CDN no longer fails them.
@@ -75,7 +95,7 @@
 - The phpIPAM sync could not reach a Kea API that requires client certificates, or one whose certificate comes from a private CA.
 - The README wrongly said that no passwords appear in the Kea configuration, and that AppStream's Kea on EL10 lacks `host_cmds` and GSS-TSIG.
 - `kea_install_source: distro` failed `kea-dhcp4 -t` / `kea-dhcp6 -t` on EL8: the templates now write `cache-threshold`, `parked-packet-limit`, `early-global-reservations-lookup` and the `reservations-*` lookups only when the detected Kea knows them (EPEL's Kea 1.8 knows none).
-- `kea-admin` took the database password with `-p` on its command line, where any local user can read it from `/proc/<pid>/cmdline`. It now comes through `MYSQL_PWD` / `PGPASSWORD`, and the `include_tasks` loop over the databases is `no_log` too.
+- `kea-admin` took the database password with `-p` on its command line, where any local user can read it from `/proc/<pid>/cmdline`. It now comes through `KEA_ADMIN_DB_PASSWORD` for `kea-admin` and `MYSQL_PWD` / `PGPASSWORD` for its clients, and the `include_tasks` loop over the databases is `no_log` too.
 - `--check` failed where `kea_db_init: true` ran the schema tasks, where Kea was not installed yet, and where `semanage` was not installed yet: the read-only queries now run outside check mode, the changing tasks and the `semanage` edits are skipped in check mode, and the results that depend on them default instead of crashing.
 - A DDNS-only host (`kea_dhcp4_enabled: false`, `kea_dhcp6_enabled: false`) failed version detection; it now asks `kea-dhcp-ddns`.
 - The phpIPAM sync exited 0 when Kea refused a `reservation-add` or `reservation-del`, hiding drift from systemd. It now counts those errors, says so in its log and exits 1. A subnet family without an API URL now logs a clear error instead of an unhandled `KeyError`.

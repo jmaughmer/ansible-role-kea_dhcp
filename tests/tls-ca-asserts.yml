@@ -1,0 +1,64 @@
+---
+# CA destination validation. Certificate contents are intentionally left empty
+# (ssl_certificates=[]) so these tests exercise only the CA path logic.
+- name: API and HA CA destination assertions
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_facts:
+      os_family: RedHat
+      distribution: Rocky
+      distribution_version: "9.5"
+      distribution_major_version: "9"
+      fips: false
+      fqdn: localhost
+    kea_dhcp4_enabled: true
+    kea_dhcp4_interfaces: [ens192]
+    kea_dhcp4_subnets: []
+    kea_dhcp6_enabled: false
+    kea_ddns_enabled: false
+    kea_api_enabled: true
+    kea_api_host: 127.0.0.1
+    kea_api_tls_enabled: true
+    kea_ha_enabled: true
+    kea_ha_mode: hot-standby
+    kea_ha_dedicated_listener: true
+    kea_ha_tls_enabled: true
+    kea_ha_this_server_name: localhost
+    kea_ha_peers:
+      - { name: localhost, role: primary, address: 192.0.2.1 }
+      - { name: other, role: secondary, address: 192.0.2.2 }
+    kea_api_tls_ca_content: same-ca
+    kea_ha_tls_ca_content: same-ca
+  tasks:
+    - name: Identical API and HA CA entries are deduplicated
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+
+    - name: Different CA contents at one destination fail clearly
+      block:
+        - name: Include assertions with conflicting CA contents
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ha_tls_ca_content: different-ca
+      rescue:
+        - name: Check the CA destination error
+          ansible.builtin.assert:
+            that: "'CA destinations' in msgs or 'same file' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: Distinct API and HA CA paths are accepted
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_ha_tls_ca_content: different-ca
+        kea_ha_tls_ca_file: /etc/kea/tls/ha-ca.crt

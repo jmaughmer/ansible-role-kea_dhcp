@@ -1,0 +1,14 @@
+#!/bin/sh
+# Record the environment seen by the real database_schema tasks.
+printf '%s|%s\n' "${KEA_ADMIN_DB_PASSWORD-}" "${MYSQL_PWD-}" >> "${TEST_LOG:?}"
+case " $* " in
+  *" db-version "*)
+    if [ ! -f "${TEST_LOG}.initialized" ]; then
+      : > "${TEST_LOG}.initialized"
+      exit 1
+    fi
+    printf '1.0\n'
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac

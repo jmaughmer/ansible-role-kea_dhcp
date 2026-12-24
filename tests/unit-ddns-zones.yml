@@ -1,0 +1,174 @@
+---
+# Unit tests for the DDNS zone-name and reverse-zone coverage variables in
+# vars/main.yml (__kea_ddns_fwd/v4/v6_zone_pattern, __kea_ddns_subnet_coverage).
+# They exercise the Jinja directly, with no Kea, lab or collections:
+#   ansible-playbook tests/unit-ddns-zones.yml
+- name: Unit-test the DDNS zone and coverage assertions
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../vars/main.yml"
+  vars:
+    kea_install_source: isc
+    kea_ddns_enabled: true
+    kea_dhcp4_subnets: []
+    kea_dhcp4_shared_networks: []
+    kea_dhcp6_subnets: []
+    kea_dhcp6_shared_networks: []
+    kea_ddns_forward_domains: []
+    kea_ddns_reverse_domains: []
+  tasks:
+    - name: Case A - a subnet outside the /48 zone is reported uncovered
+      vars:
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2620:11d:3001:5000::/64" }
+        kea_ddns_reverse_domains:
+          - { name: "3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa." }   # 2620:11d:3003::/48
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - not __kea_ddns_subnet_coverage[0].covered
+          - __kea_ddns_subnet_coverage[0].family == 'DHCPv6'
+          - __kea_ddns_subnet_coverage[0].subnet == '2620:11d:3001:5000::/64'
+        fail_msg: "Case A wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case B - the matching /48 zone covers the /64
+      vars:
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2620:11d:3001:5000::/64" }
+        kea_ddns_reverse_domains:
+          - { name: "1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa." }   # 2620:11d:3001::/48
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case B wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case C - a full v4 and v6 set is all covered
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 192.0.2.0/24 }
+          - { id: 2, subnet: 198.51.100.0/24 }
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8:1::/64" }
+          - { id: 2, subnet: "2001:db8:2::/64" }
+        kea_ddns_reverse_domains:
+          - { name: 2.0.192.in-addr.arpa. }
+          - { name: 100.51.198.in-addr.arpa. }
+          - { name: 1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa., dns-servers: [{ ip-address: "::1", port: 5353 }] }
+          - { name: 2.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 4
+          - __kea_ddns_subnet_coverage | selectattr('covered') | list | length == 4
+        fail_msg: "Case C wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    # 10.10.0.0/24 and 10.10.0.5/24 (host bits set) are inside 0.10.10.in-addr.arpa.;
+    # the shared-network subnet without a 'subnet' key is skipped; the /48 subnet
+    # 2001:db8::/48 is not inside 2001:db8:1::/48 (uppercase nibbles in the zone).
+    - name: Case D - shared networks, host bits, subnet-less entries, uncovered v6
+      vars:
+        kea_dhcp4_shared_networks:
+          - name: shared
+            subnet4:
+              - { id: 10, subnet: 10.10.0.0/24 }
+              - { id: 11, subnet: 10.10.0.5/24 }
+              - { id: 12, pools: [{ pool: 10.10.9.0 - 10.10.9.255 }] }
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8::/48" }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+          - { name: "1.0.0.0.8.B.D.0.1.0.0.2.ip6.arpa." }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 3
+          - >-
+            (__kea_ddns_subnet_coverage | selectattr('covered') | list | map(attribute='subnet') | list)
+            == ['10.10.0.0/24', '10.10.0.5/24']
+          - __kea_ddns_subnet_coverage | rejectattr('covered') | list | length == 1
+          - (__kea_ddns_subnet_coverage | rejectattr('covered') | list | first)['family'] == 'DHCPv6'
+        fail_msg: "Case D wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case D2 - a /48 zone covers a /48 subnet and a /64 inside it
+      vars:
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8:1::/48" }
+          - { id: 2, subnet: "2001:db8:1:5000::/64" }
+        kea_ddns_reverse_domains:
+          - { name: "1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }   # 2001:db8:1::/48
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 2
+          - __kea_ddns_subnet_coverage | selectattr('covered') | list | length == 2
+        fail_msg: "Case D2 wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case E - a family without reverse zones is skipped
+      vars:
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2620:11d:3001:5000::/64" }
+        kea_ddns_reverse_domains:
+          - { name: 2.0.192.in-addr.arpa. }                 # v4 zone only
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 0
+        fail_msg: "Case E wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case F - malformed zone names are rejected by the format check
+      vars:
+        kea_ddns_forward_domains:
+          - { name: corp.example.com }                       # no trailing dot
+          - { name: "corp..example.com." }                   # empty label
+          - { }                                              # no name at all
+        kea_ddns_reverse_domains:
+          - { name: "3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa" }     # no trailing dot
+          - { name: "g.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa." }    # not a hex nibble
+          - { name: "1.2.3.4.5.in-addr.arpa." }              # five labels
+          - { name: "2.0.192.in-addr.arpa." }                # the only good one
+        __kea_ddns_bad_forward: >-
+          {{ kea_ddns_forward_domains | map(attribute='name', default='')
+             | reject('match', __kea_ddns_fwd_zone_pattern) | list }}
+        __kea_ddns_bad_reverse: >-
+          {{ kea_ddns_reverse_domains | map(attribute='name', default='')
+             | reject('match', __kea_ddns_v4_zone_pattern)
+             | reject('match', __kea_ddns_v6_zone_pattern) | list }}
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_bad_forward | length == 3
+          - __kea_ddns_bad_reverse | length == 3
+          - "'' in __kea_ddns_bad_forward"
+        fail_msg: >-
+          Case F wrong:
+          forward={{ __kea_ddns_bad_forward }} reverse={{ __kea_ddns_bad_reverse }}
+        quiet: true
+
+    - name: Case G - well-formed names pass the format check
+      vars:
+        kea_ddns_forward_domains:
+          - { name: corp.example.com. }
+          - { name: sub.domain.corp.example.com. }
+        kea_ddns_reverse_domains:
+          - { name: 2.0.192.in-addr.arpa. }
+          - { name: 10.in-addr.arpa. }                          # /8 zone
+          - { name: 1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa. }
+          - { name: 0.0.0.5.1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa. } # /64 zone
+        __kea_ddns_bad_forward: >-
+          {{ kea_ddns_forward_domains | map(attribute='name', default='')
+             | reject('match', __kea_ddns_fwd_zone_pattern) | list }}
+        __kea_ddns_bad_reverse: >-
+          {{ kea_ddns_reverse_domains | map(attribute='name', default='')
+             | reject('match', __kea_ddns_v4_zone_pattern)
+             | reject('match', __kea_ddns_v6_zone_pattern) | list }}
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_bad_forward | length == 0
+          - __kea_ddns_bad_reverse | length == 0
+        fail_msg: >-
+          Case G wrong:
+          forward={{ __kea_ddns_bad_forward }} reverse={{ __kea_ddns_bad_reverse }}
+        quiet: true

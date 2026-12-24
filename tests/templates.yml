@@ -1,0 +1,98 @@
+---
+# Rendering checks for the templates whose output depends on variables in
+# ways a review can miss: the systemd drop-in's environment escaping and the
+# kinit unit's credential-cache wiring (KRB5CCNAME / writable paths / PrivateTmp). Renders to
+# $out_dir and asserts on the files. No lab, no collections, no root.
+#   ansible-playbook tests/templates.yml -e out_dir=/tmp/kea-role-tests
+- name: Template rendering checks
+  hosts: localhost
+  gather_facts: false
+  vars:
+    out_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}"
+    # Variables the two templates read.
+    kea_ha_enabled: false
+    kea_ping_check_enabled: false
+    kea_systemd_limit_nofile: 65536
+    kea_systemd_restart: on-failure
+    kea_systemd_restart_sec: 5
+    kea_socket_dir: /var/run/kea
+    __kea_source:
+      dhcp4_service: kea-dhcp4
+      dhcp6_service: kea-dhcp6
+      ddns_service: kea-dhcp-ddns
+      ctrl_agent_service: kea-ctrl-agent
+    __kea_user: kea
+    __kea_group: kea
+    kea_systemd_environment:
+      SIMPLE: plain-value
+      WITH_SPACES: "two words"
+      TRICKY: 'say "hi" back\slash $var `tick` end'
+    kea_ddns_gss_tsig_credentials_cache: "FILE:/var/lib/kea/kea-ddns.ccache"
+    kea_ddns_gss_tsig_keytab_path: /etc/kea/kea-ddns.keytab
+    kea_ddns_gss_tsig_kinit_principal: kea-ddns@CORP.EXAMPLE.COM
+  tasks:
+    - name: Render the systemd drop-in with tricky environment values  # noqa: no-relative-paths - offline test renders the role's own template
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/systemd-override.conf.j2"
+        dest: "{{ out_dir }}/override.conf"
+        mode: "0644"
+
+    - name: Render the kinit unit with a custom credentials cache  # noqa: no-relative-paths - offline test renders the role's own template
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/kea-ddns-kinit.service.j2"
+        dest: "{{ out_dir }}/kinit-custom.conf"
+        mode: "0644"
+
+    - name: Render the kinit unit with the default cache (omitted)  # noqa: no-relative-paths - offline test renders the role's own template
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/kea-ddns-kinit.service.j2"
+        dest: "{{ out_dir }}/kinit-default.conf"
+        mode: "0644"
+      vars:
+        kea_ddns_gss_tsig_credentials_cache: ""
+
+    - name: Render the kinit unit with a cache in shared /tmp  # noqa: no-relative-paths - offline test renders the role's own template
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/kea-ddns-kinit.service.j2"
+        dest: "{{ out_dir }}/kinit-tmp.conf"
+        mode: "0644"
+      vars:
+        kea_ddns_gss_tsig_credentials_cache: "FILE:/tmp/kea-ddns.ccache"
+
+    # systemd.syntax: inside double quotes a backslash is literal only before
+    # $ ` " \, so those four must come out backslash-escaped.
+    - name: Assert the environment escaping
+      ansible.builtin.assert:
+        that:
+          - "'Environment=\"SIMPLE=plain-value\"' in override"
+          - "'Environment=\"WITH_SPACES=two words\"' in override"
+          - >-
+            'Environment="TRICKY=say \\"hi\\" back\\\\slash \\$var \`tick\` end"' in override
+        fail_msg: "drop-in rendered: {{ override }}"
+        quiet: true
+      vars:
+        override: "{{ lookup('file', out_dir ~ '/override.conf') }}"
+
+    - name: Assert the kinit unit variants
+      ansible.builtin.assert:
+        that:
+          - "'Environment=\"KRB5CCNAME=FILE:/var/lib/kea/kea-ddns.ccache\"' in kinit_custom"
+          - "'PrivateTmp=yes' in kinit_custom"
+          - "'ReadWritePaths=/var/lib/kea' in kinit_custom"
+          - "'/usr/bin/kinit -k -t /etc/kea/kea-ddns.keytab kea-ddns@CORP.EXAMPLE.COM' in kinit_custom"
+          - "'KRB5CCNAME' not in kinit_default"
+          - "'PrivateTmp=yes' not in kinit_default"
+          - "'ReadWritePaths=/tmp' in kinit_default"
+          - "'/usr/bin/kinit -k -t /etc/kea/kea-ddns.keytab kea-ddns@CORP.EXAMPLE.COM' in kinit_default"
+          - "'Environment=\"KRB5CCNAME=FILE:/tmp/kea-ddns.ccache\"' in kinit_tmp"
+          - "'PrivateTmp=yes' not in kinit_tmp"
+          - "'ReadWritePaths=/tmp' in kinit_tmp"
+          - "'ProtectHome=yesReadWritePaths' not in kinit_default"
+          - "'ProtectHome=yesPrivateTmp' not in kinit_custom"
+          - "'ProtectHome=yesReadWritePaths' not in kinit_tmp"
+        fail_msg: "custom:\n{{ kinit_custom }}\ndefault:\n{{ kinit_default }}\ntmp:\n{{ kinit_tmp }}"
+        quiet: true
+      vars:
+        kinit_custom: "{{ lookup('file', out_dir ~ '/kinit-custom.conf') }}"
+        kinit_default: "{{ lookup('file', out_dir ~ '/kinit-default.conf') }}"
+        kinit_tmp: "{{ lookup('file', out_dir ~ '/kinit-tmp.conf') }}"

@@ -18,5 +18,7 @@ RuntimeDirectoryMode=0750
 AmbientCapabilities=CAP_NET_RAW
 {% endif %}
 {% for key, value in kea_systemd_environment.items() %}
-Environment="{{ key }}={{ value }}"
+{#- systemd.syntax: inside double quotes a backslash is literal except before
+    $ ` " \, so escaping exactly those four characters makes any value safe. -#}
+Environment="{{ key }}={{ value | regex_replace('(["\\\\$`])', '\\\\\\1') }}"
 {% endfor %}

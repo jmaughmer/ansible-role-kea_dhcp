@@ -1,0 +1,132 @@
+---
+# Role-level scenarios for tasks/assert.yml: every expected failure is proven
+# by its message, and the good configuration runs the whole assert file. The
+# assert tasks use ansible.builtin only, so this needs no collections, no lab
+# and no root. include_role resolves the role by name from ANSIBLE_ROLES_PATH;
+# tests/run-all.sh exports it, or run:
+#   ANSIBLE_ROLES_PATH=.. ansible-playbook tests/role-asserts.yml
+- name: Role assert scenarios
+  hosts: localhost
+  gather_facts: false
+  vars:
+    # The platform assert reads these; localhost is not an EL host.
+    ansible_facts:
+      os_family: RedHat
+      distribution: Rocky
+      distribution_version: "9.5"
+      distribution_major_version: "9"
+      fips: false
+  tasks:
+    - name: A DHCP subnet outside every reverse zone fails the coverage assert
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_enabled: true
+            kea_dhcp6_enabled: true
+            kea_dhcp6_interfaces: ["*"]
+            kea_dhcp6_subnets:
+              - { id: 1, subnet: "2620:11d:3001:5000::/64" }
+            kea_ddns_forward_domains:
+              - { name: corp.example.com. }
+            kea_ddns_reverse_domains:
+              - { name: "3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa." }   # 2620:11d:3003::/48
+      rescue:
+        - name: The failure is the coverage assert, naming the subnet and the fix
+          ansible.builtin.assert:
+            that:
+              - "'is not within any zone' in msgs"
+              - "'2620:11d:3001:5000::/64' in msgs"
+              - "'1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: A malformed zone name fails the format assert
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_enabled: true
+            kea_dhcp4_enabled: true
+            kea_dhcp4_interfaces: ["*"]
+            kea_dhcp4_subnets:
+              - { id: 1, subnet: 192.0.2.0/24 }
+            kea_ddns_forward_domains:
+              - { name: corp.example.com }
+            kea_ddns_reverse_domains:
+              - { name: "2.0.192.in-addr.arpa." }
+      rescue:
+        - name: The failure is the format assert
+          ansible.builtin.assert:
+            that:
+              - "'fully qualified' in msgs"
+              - "'corp.example.com' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: A network-reachable API without users fails the auth assert
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_api_host: 0.0.0.0
+            # kea_api_users stays empty: this is the case the assert exists for.
+            kea_dhcp4_subnets: []
+      rescue:
+        - name: The failure is the API auth assert
+          ansible.builtin.assert:
+            that:
+              - "'reachable from the network' in msgs"
+              - "'0.0.0.0' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    # Regression: the assert once had the loopback test inverted, failing this
+    # safe default and passing 0.0.0.0 without users. The mapped form counts as
+    # loopback for both the assert and the firewall default.
+    - name: A loopback or IPv4-mapped loopback API host needs no users
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_api_host: '::ffff:127.0.0.1'
+
+    - name: A loopback API host without users also passes
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_api_host: 127.0.0.1
+
+    - name: The corrected DDNS configuration passes every assert
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_ddns_enabled: true
+        kea_dhcp6_enabled: true
+        kea_dhcp6_interfaces: ["*"]
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2620:11d:3001:5000::/64" }
+        kea_ddns_forward_domains:
+          - { name: corp.example.com. }
+        kea_ddns_reverse_domains:
+          - { name: "1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa." }

@@ -1,0 +1,180 @@
+---
+- name: Verify local phpIPAM and GSS-TSIG integration
+  hosts: all
+  gather_facts: false
+  vars:
+    api_url: http://127.0.0.1:8004/
+  tasks:
+    - name: Check integration service and timer state
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ item }}"]
+      loop:
+        - mariadb.service
+        - krb5kdc.service
+        - kea-phpipam-mock.service
+        - kea-dhcp4.service
+        - kea-dhcp-ddns.service
+        - kea-ddns-kinit.timer
+        - kea-phpipam-sync.timer
+      register: integration_service_checks
+      changed_when: false
+      failed_when: false
+
+    - name: Assert integration services and timers are active
+      ansible.builtin.assert:
+        that: item.rc == 0
+      loop: "{{ integration_service_checks.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Validate the integration configurations
+      ansible.builtin.command:
+        argv: ["{{ item.bin }}", -t, "/etc/kea/{{ item.conf }}"]
+      loop:
+        - { bin: kea-dhcp4, conf: kea-dhcp4.conf }
+        - { bin: kea-dhcp-ddns, conf: kea-dhcp-ddns.conf }
+      changed_when: false
+
+    - name: Read the rendered GSS-TSIG configuration and kinit unit
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/kea/kea-dhcp-ddns.conf
+        - /etc/systemd/system/kea-ddns-kinit.service
+      register: integration_rendered
+
+    - name: Assert the GSS-TSIG hook and shared cache sandbox
+      ansible.builtin.assert:
+        that:
+          - "'libddns_gss_tsig.so' in (integration_rendered.results[0].content | b64decode)"
+          - "'FILE:/tmp/kea-ddns.ccache' in (integration_rendered.results[0].content | b64decode)"
+          - "'ReadWritePaths=/tmp' in (integration_rendered.results[1].content | b64decode)"
+          - "'PrivateTmp=yes' not in (integration_rendered.results[1].content | b64decode)"
+
+    - name: Run the kinit refresh unit
+      ansible.builtin.command:
+        argv: [systemctl, start, kea-ddns-kinit.service]
+      register: integration_kinit_start
+      changed_when: true
+      failed_when: false
+
+    - name: Collect kinit diagnostics on failure
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - "systemctl status kea-ddns-kinit.service --no-pager; journalctl -u kea-ddns-kinit.service -n 50 --no-pager"
+      register: integration_kinit_diagnostics
+      changed_when: false
+      failed_when: false
+      when: integration_kinit_start.rc != 0
+
+    - name: Assert the kinit refresh succeeded
+      ansible.builtin.assert:
+        that: integration_kinit_start.rc == 0
+        fail_msg: "{{ integration_kinit_start }} {{ integration_kinit_diagnostics | default({}) }}"
+        quiet: true
+
+    - name: Read the credential cache as the Kea user
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - kea
+          - --
+          - env
+          - KRB5CCNAME=FILE:/tmp/kea-ddns.ccache
+          - klist
+          - -e
+      register: integration_klist
+      changed_when: false
+
+    - name: Assert the expected principal obtained a TGT
+      ansible.builtin.assert:
+        that: "'kea-ddns@EXAMPLE.COM' in integration_klist.stdout"
+
+    - name: Obtain a service ticket from the local KDC
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - kea
+          - --
+          - env
+          - KRB5CCNAME=FILE:/tmp/kea-ddns.ccache
+          - kvno
+          - DNS/127.0.0.1@EXAMPLE.COM
+      changed_when: false
+
+    - name: Remove old integration reservations
+      ansible.builtin.uri:
+        url: "{{ api_url }}"
+        method: POST
+        url_username: admin
+        url_password: molecule-secret
+        force_basic_auth: true
+        body_format: json
+        body:
+          command: reservation-del
+          service: [dhcp4]
+          arguments:
+            subnet-id: 1
+            identifier-type: hw-address
+            identifier: "{{ item }}"
+      loop:
+        - aa:bb:cc:dd:ee:01
+        - aa:bb:cc:dd:ee:99
+      register: integration_delete
+      failed_when: integration_delete.json[0].result not in [0, 3]
+
+    - name: Seed current and stale reservations
+      ansible.builtin.uri:
+        url: "{{ api_url }}"
+        method: POST
+        url_username: admin
+        url_password: molecule-secret
+        force_basic_auth: true
+        body_format: json
+        body:
+          command: reservation-add
+          service: [dhcp4]
+          arguments:
+            reservation:
+              subnet-id: 1
+              hw-address: "{{ item.mac }}"
+              ip-address: "{{ item.ip }}"
+              hostname: "{{ item.hostname }}"
+      loop:
+        - { mac: aa:bb:cc:dd:ee:01, ip: 192.0.2.1, hostname: old01 }
+        - { mac: aa:bb:cc:dd:ee:99, ip: 192.0.2.99, hostname: stale }
+      register: integration_add
+      failed_when: integration_add.json[0].result != 0
+
+    - name: Run phpIPAM reconciliation
+      ansible.builtin.command:
+        argv: [/usr/local/libexec/kea-phpipam-sync, --config, /etc/kea/kea-phpipam-sync.json]
+      register: integration_sync
+      changed_when: false
+
+    - name: Read the reconciled reservation set
+      ansible.builtin.uri:
+        url: "{{ api_url }}"
+        method: POST
+        url_username: admin
+        url_password: molecule-secret
+        force_basic_auth: true
+        body_format: json
+        body:
+          command: reservation-get-page
+          service: [dhcp4]
+          arguments: { subnet-id: 1, limit: 1000 }
+      register: integration_page
+      failed_when: integration_page.json[0].result != 0
+
+    - name: Assert phpIPAM reconciliation replaced and removed records
+      ansible.builtin.assert:
+        that:
+          - integration_page.json[0].arguments.hosts | length == 1
+          - integration_page.json[0].arguments.hosts[0]['hw-address'] == 'aa:bb:cc:dd:ee:01'
+          - integration_page.json[0].arguments.hosts[0]['ip-address'] == '192.0.2.101'
+          - integration_page.json[0].arguments.hosts[0].hostname == 'new01'

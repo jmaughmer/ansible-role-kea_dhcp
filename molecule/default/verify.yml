@@ -6,9 +6,13 @@
     # Set kea_api_mode: ctrl_agent to cover kea-ctrl-agent instead.
     ctrl_agent: "{{ (kea_api_mode | default('auto')) == 'ctrl_agent' }}"
     api_urls: >-
-      {{ {'dhcp4': 'http://127.0.0.1:8000/', 'dhcp6': 'http://127.0.0.1:8000/', 'd2': 'http://127.0.0.1:8000/'}
+      {{ {'dhcp4': 'http://127.0.0.1:' ~ (kea_ctrl_agent_port | default(8000) | string ~ '/'),
+          'dhcp6': 'http://127.0.0.1:' ~ (kea_ctrl_agent_port | default(8000) | string ~ '/'),
+          'd2': 'http://127.0.0.1:' ~ (kea_ctrl_agent_port | default(8000) | string ~ '/')}
          if ctrl_agent | bool else
-         {'dhcp4': 'http://127.0.0.1:8004/', 'dhcp6': 'http://127.0.0.1:8006/', 'd2': 'http://127.0.0.1:8053/'} }}
+         {'dhcp4': 'http://127.0.0.1:' ~ (kea_api_dhcp4_port | default(8004) | string ~ '/'),
+          'dhcp6': 'http://127.0.0.1:' ~ (kea_api_dhcp6_port | default(8006) | string ~ '/'),
+          'd2': 'http://127.0.0.1:' ~ (kea_api_ddns_port | default(8053) | string ~ '/')} }}
     kea_daemons: "{{ ['kea-dhcp4', 'kea-dhcp6', 'kea-dhcp-ddns'] + (['kea-ctrl-agent'] if ctrl_agent | bool else []) }}"
     api_user: admin
     api_password: molecule-secret
@@ -18,8 +22,10 @@
 
     - name: Assert Kea daemons are running
       ansible.builtin.assert:
-        that: ansible_facts.services[item ~ '.service'].state == 'running'
-        fail_msg: "{{ item }} is not running"
+        that: (ansible_facts.services[item ~ '.service'] | default({})).state | default('not installed') == 'running'
+        fail_msg: >-
+          {{ item }} is not running ({{ (ansible_facts.services[item ~ '.service'] | default({})).state
+          | default('not installed') }}).
       loop: "{{ kea_daemons }}"
 
     - name: Assert kea-ctrl-agent is stopped when the daemons serve the API

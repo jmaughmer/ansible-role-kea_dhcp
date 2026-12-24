@@ -65,6 +65,16 @@
           Give HA its own kea_ha_tls_cert_file and kea_ha_tls_key_file.
         quiet: true
 
+- name: Assert CA destinations do not have conflicting content
+  ansible.builtin.assert:
+    that: __kea_tls_ca_files | map(attribute='dest') | unique | length == __kea_tls_ca_files | length
+    fail_msg: >-
+      The API and HA CA settings name the same file but different contents
+      ({{ __kea_tls_ca_files | map(attribute='dest') | list | join(', ') }}).
+      Give kea_ha_tls_ca_file its own path, or use the same CA content.
+    quiet: true
+  when: __kea_tls_ca_files | length > 1
+
 - name: Assert API mode
   ansible.builtin.assert:
     that: kea_api_mode in ['auto', 'daemon', 'ctrl_agent']
@@ -75,7 +85,7 @@
   ansible.builtin.assert:
     that: >-
       not (kea_api_enabled | bool)
-      or not (__kea_api_is_loopback | bool)
+      or (__kea_api_is_loopback | bool)
       or kea_api_users | length > 0
       or kea_api_allow_unauthenticated | bool
     fail_msg: >-
@@ -233,18 +243,90 @@
   ansible.builtin.assert:
     that:
       - kea_ddns_forward_domains | length > 0 or kea_ddns_reverse_domains | length > 0
-      - not (kea_ddns_gss_tsig_enabled | bool) or kea_ddns_gss_tsig_server_principal | length > 0
-      - not (kea_ddns_gss_tsig_enabled | bool) or kea_ddns_gss_tsig_client_principal | length > 0
-      - >-
-        (kea_ddns_gss_tsig_servers if kea_ddns_gss_tsig_servers | length > 0
-         else kea_ddns_dns_servers)
-        | selectattr('ip-address', 'undefined') | list | length == 0
+      - __kea_ddns_gss_servers | selectattr('ip-address', 'undefined') | list | length == 0
     fail_msg: >-
-      DDNS needs at least one forward or reverse domain, GSS-TSIG needs
-      kea_ddns_gss_tsig_server_principal and kea_ddns_gss_tsig_client_principal,
-      and every kea_ddns_dns_servers / kea_ddns_gss_tsig_servers entry needs an
-      'ip-address'.
+      DDNS needs at least one forward or reverse domain, and every
+      kea_ddns_dns_servers / kea_ddns_gss_tsig_servers entry needs an 'ip-address'.
     quiet: true
+
+- name: Assert effective GSS-TSIG server principals
+  when:
+    - kea_ddns_enabled | bool
+    - kea_ddns_gss_tsig_enabled | bool
+  ansible.builtin.assert:
+    that:
+      - (item['server-principal'] | default(kea_ddns_gss_tsig_server_principal, true) | length) > 0
+      - (item['client-principal'] | default(kea_ddns_gss_tsig_client_principal, true) | length) > 0
+    fail_msg: >-
+      Each GSS-TSIG server needs a server-principal and client-principal, either
+      on the server entry or as a non-empty global fallback.
+    quiet: true
+  loop: "{{ __kea_ddns_gss_servers }}"
+  loop_control:
+    label: "{{ item.id | default(item['ip-address']) }}"
+
+- name: Assert the GSS-TSIG TGT refresh principal
+  when:
+    - kea_ddns_enabled | bool
+    - kea_ddns_gss_tsig_enabled | bool
+    - __kea_ddns_kinit_timer | bool
+  ansible.builtin.assert:
+    that:
+      - __kea_ddns_kinit_principal | length > 0
+      - >-
+        __kea_ddns_gss_unique_client_principals | length <= 1 or
+        kea_ddns_gss_tsig_kinit_principal | default('') | length > 0 or
+        kea_ddns_gss_tsig_client_principal | default('') | length > 0
+    fail_msg: >-
+      The GSS-TSIG TGT refresh timer needs kea_ddns_gss_tsig_kinit_principal,
+      a non-empty global client principal, or one common per-server client
+      principal. Set an explicit kinit principal when servers use different
+      client principals.
+    quiet: true
+
+- name: Assert DDNS zone names are well-formed
+  when: kea_ddns_enabled | bool
+  vars:
+    __kea_ddns_bad_forward: >-
+      {{ kea_ddns_forward_domains | map(attribute='name', default='')
+         | reject('match', __kea_ddns_fwd_zone_pattern) | list }}
+    __kea_ddns_bad_reverse: >-
+      {{ kea_ddns_reverse_domains | map(attribute='name', default='')
+         | reject('match', __kea_ddns_v4_zone_pattern)
+         | reject('match', __kea_ddns_v6_zone_pattern) | list }}
+  ansible.builtin.assert:
+    that:
+      - __kea_ddns_bad_forward | length == 0
+      - __kea_ddns_bad_reverse | length == 0
+    fail_msg: >-
+      DDNS zone names must be fully qualified (a trailing dot) and well-formed:
+      forward zones are domain names (corp.example.com.), IPv4 reverse zones
+      have one decimal octet per label (2.0.192.in-addr.arpa.), and IPv6 reverse
+      zones have one hex nibble per label (3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.).
+      Offending names: {{ (__kea_ddns_bad_forward + __kea_ddns_bad_reverse) | map('string') | join(', ') | default('(an entry has no name)', true) }}.
+    quiet: true
+
+# Checks each subnet's own prefix. PD-delegated prefixes (a subnet's
+# pd-pools) are a separate DDNS mechanism and are not covered here.
+- name: Assert DDNS subnets are within a configured reverse zone
+  when:
+    - kea_ddns_enabled | bool
+    - __kea_ddns_subnet_coverage | length > 0
+  ansible.builtin.assert:
+    that:
+      - item.covered
+    fail_msg: >-
+      The {{ item.family }} subnet {{ item.subnet }} is not within any zone in
+      kea_ddns_reverse_domains. Kea matches DDNS updates to reverse zones by
+      prefix, so an address outside every configured zone of its family gets no
+      PTR record. Add the zone that contains the subnet: its name is the
+      subnet's network address in reverse order, one octet (IPv4) or one nibble
+      (IPv6) per label, e.g. 2620:11d:3001::/48 is
+      1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.
+    quiet: true
+  loop: "{{ __kea_ddns_subnet_coverage }}"
+  loop_control:
+    label: "{{ item.family }} {{ item.subnet }}"
 
 - name: Assert Kerberos realm is set when managing krb5.conf
   ansible.builtin.assert:

@@ -1,4 +1,11 @@
 ---
+# Config-only and tag-limited runs can skip install.yml. Resolve the same
+# facts here instead of guessing a modern API mode; a full run has already
+# populated them and the per-task guards skip the detection commands.
+- name: Resolve runtime facts for configuration
+  ansible.builtin.import_tasks: runtime_facts.yml
+  tags: [kea, kea_config]
+
 - name: Create Kea directories
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -45,6 +52,30 @@
   when: __kea_version | default('3.0.0') is version('2.2', '>=')
   notify: Reload kea
 
+- name: Find the Kea API account files
+  ansible.builtin.find:
+    paths: "{{ kea_config_dir }}"
+    patterns: ["kea-api-user-*", "kea-api-password-*"]
+    file_type: file
+  register: __kea_api_account_files
+
+- name: Remove the API account files that are no longer configured
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ __kea_api_account_files.files | map(attribute='path') | list
+       | difference(__kea_api_account_files_wanted) }}
+  loop_control:
+    label: "{{ item | basename }}"
+  vars:
+    __kea_api_account_files_wanted: >-
+      {{ (kea_api_users | map(attribute='user')
+          | map('regex_replace', '^', kea_config_dir ~ '/kea-api-password-') | list)
+         + ((kea_api_users | map(attribute='user')
+             | map('regex_replace', '^', kea_config_dir ~ '/kea-api-user-') | list)
+            if __kea_version | default('3.0.0') is version('2.2', '>=') else []) }}
+
 - name: Write the HA peer password file
   ansible.builtin.copy:
     content: "{{ kea_ha_basic_auth_password }}"
@@ -60,6 +91,12 @@
     - Reload kea-dhcp4
     - Reload kea-dhcp6
 
+- name: Remove the HA peer password file when HA auth is off
+  ansible.builtin.file:
+    path: "{{ kea_config_dir }}/kea-ha-password"
+    state: absent
+  when: not (kea_ha_enabled | bool and kea_ha_basic_auth_user | length > 0)
+
 # Certificates are read when a listener opens, so these restart Kea.
 - name: Deploy certificates from ssl_certificates
   ansible.builtin.import_tasks: tls_provided.yml
@@ -67,13 +104,6 @@
 
 - name: Deploy CA certificates for the API and HA
   when: __kea_tls_ca_files | length > 0
-  vars:
-    __kea_tls_ca_files: >-
-      {{ ((([{'content': kea_api_tls_ca_content, 'dest': kea_api_tls_ca_file}]
-            if kea_api_tls_enabled | bool else [])
-          + ([{'content': kea_ha_tls_ca_content, 'dest': kea_ha_tls_ca_file}]
-             if kea_ha_enabled | bool and kea_ha_tls_enabled | bool else []))
-         | selectattr('content', 'truthy') | list) }}
   block:
     - name: Create the Kea TLS directory
       ansible.builtin.file:
@@ -159,6 +189,38 @@
         - kea-ddns-kinit.timer
       when: __kea_ddns_kinit_timer | bool
       notify: Restart kea-ddns-kinit timer
+
+- name: Remove the GSS-TSIG TGT refresh units when not wanted
+  when: not (__kea_ddns_kinit_timer | bool)
+  block:
+    - name: Check for the refresh units
+      ansible.builtin.stat:
+        path: /etc/systemd/system/kea-ddns-kinit.timer
+      register: __kea_kinit_unit
+
+    - name: Stop, disable and remove them
+      when: __kea_kinit_unit.stat.exists
+      block:
+        - name: Stop and disable a loaded refresh timer
+          ansible.builtin.systemd:
+            name: kea-ddns-kinit.timer
+            state: stopped
+            enabled: false
+
+        - name: Remove the unit files
+          ansible.builtin.file:
+            path: "/etc/systemd/system/{{ item }}"
+            state: absent
+          loop:
+            - kea-ddns-kinit.service
+            - kea-ddns-kinit.timer
+
+        # Reload here, not via the handler: services.yml gathers service facts
+        # after this file runs, and a unit still loaded from a removed file
+        # would make its stop-and-disable task fail.
+        - name: Reload systemd so the removed units are gone
+          ansible.builtin.systemd:
+            daemon_reload: true
 
 - name: Configure kea-dhcp4
   # The file can hold database passwords and TSIG secrets; keep them out of --diff.

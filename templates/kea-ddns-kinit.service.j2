@@ -3,7 +3,7 @@
 Description=Refresh the GSS-TSIG TGT for kea-dhcp-ddns
 # AD tickets obtained from the keytab expire, and the GSS-TSIG hook does not
 # fall back to the keytab when the credential cache is empty or expired: it
-# needs a live TGT. This unit renews it as the Kea user.
+# needs a live TGT in the cache. This unit renews it as the Kea user.
 After=network-online.target
 Wants=network-online.target
 
@@ -11,8 +11,27 @@ Wants=network-online.target
 Type=oneshot
 User={{ __kea_user }}
 Group={{ __kea_group }}
-ExecStart=/usr/bin/kinit -k -t {{ kea_ddns_gss_tsig_keytab_path }} {{ kea_ddns_gss_tsig_kinit_principal }}
+{% set cache = kea_ddns_gss_tsig_credentials_cache %}
+{% if cache | length > 0 %}
+# The hook reads exactly the cache below (its credentials-cache parameter).
+# Without KRB5CCNAME, kinit fills the default /tmp cache and the hook never
+# sees the renewed ticket.
+Environment="KRB5CCNAME={{ cache }}"
+{% endif %}
+ExecStart=/usr/bin/kinit -k -t {{ kea_ddns_gss_tsig_keytab_path }} {{ __kea_ddns_kinit_principal | default(kea_ddns_gss_tsig_kinit_principal) }}
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
+{# ProtectSystem=strict makes the cache read-only unless its parent is
+   explicitly writable. A cache in /tmp must also share the host /tmp with
+   kea-dhcp-ddns, so it must not get a private /tmp. #}
+{% if cache | length > 0 and not (cache is match('^(FILE|DIR):/tmp(/|$)')) %}
 PrivateTmp=yes
+{% endif %}
+{% if cache | length == 0 or cache is match('^(FILE|DIR):/tmp(/|$)') %}
+ReadWritePaths=/tmp
+{% elif cache is match('^FILE:') %}
+ReadWritePaths={{ cache.split(':', 1)[1] | dirname }}
+{% elif cache is match('^DIR:') %}
+ReadWritePaths={{ cache.split(':', 1)[1] }}
+{% endif %}

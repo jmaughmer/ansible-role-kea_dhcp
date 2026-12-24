@@ -9,7 +9,8 @@ the host_cmds hook (reservation-get-page / -add / -del).
 Safety: a subnet that phpIPAM does not know is an error, not an empty list,
 and the script will not remove every reservation in a subnet because phpIPAM
 returned no addresses unless "allow_empty_source" is set. "max_deletes" caps
-removals per subnet and run.
+all reservation-del operations per subnet and run, including replacements
+(delete followed by add).
 
 Configuration is a JSON file (default /etc/kea/kea-phpipam-sync.json)
 written by the ansible-role-kea_dhcp role.
@@ -91,21 +92,54 @@ class Kea:
 
     def reservations(self, service, subnet_id):
         hosts, source_index, from_host_id = [], 0, 0
+        # Include the implicit first request in the set. A next map which points
+        # back to an already requested cursor means the API made no progress;
+        # returning the hosts collected so far would silently truncate a sync.
+        seen_cursors = {(0, 0)}
         while True:
             args = {"subnet-id": subnet_id, "limit": 1000}
             if source_index or from_host_id:
                 args.update({"source-index": source_index, "from": from_host_id})
             answer = self.command(service, "reservation-get-page", args)
+            if not isinstance(answer, dict):
+                raise RuntimeError("reservation-get-page returned a non-object response")
             if answer.get("result") == 3:  # empty: no more pages
                 return hosts
             if answer.get("result") != 0:
                 raise RuntimeError(f"reservation-get-page failed: {answer.get('text')}")
-            arguments = answer.get("arguments", {})
-            hosts.extend(arguments.get("hosts", []))
-            nxt = arguments.get("next", {})
-            source_index, from_host_id = nxt.get("source-index", 0), nxt.get("from", 0)
-            if not arguments.get("hosts"):
+            arguments = answer.get("arguments") or {}
+            if not isinstance(arguments, dict):
+                raise RuntimeError("reservation-get-page returned non-object arguments")
+            page_hosts = arguments.get("hosts") or []
+            if not isinstance(page_hosts, list):
+                raise RuntimeError("reservation-get-page returned a non-list hosts field")
+            hosts.extend(page_hosts)
+            nxt = arguments.get("next")
+            if nxt is None:
+                # Some Kea versions omit next on the final page instead of
+                # returning result 3. An empty page with a positive count is
+                # incomplete, however, and must not be treated as a clean EOF.
+                try:
+                    count = int(arguments.get("count", 0) or 0)
+                except (TypeError, ValueError) as err:
+                    raise RuntimeError("reservation-get-page returned a non-integer count") from err
+                if not page_hosts and count > 0:
+                    raise RuntimeError(
+                        "reservation-get-page ended with an empty page and a nonzero count")
                 return hosts
+            if not isinstance(nxt, dict):
+                raise RuntimeError("reservation-get-page returned an invalid next cursor")
+            try:
+                source_index = int(nxt.get("source-index", 0))
+                from_host_id = int(nxt.get("from", 0))
+            except (TypeError, ValueError) as err:
+                raise RuntimeError("reservation-get-page returned a non-integer cursor") from err
+            cursor = (source_index, from_host_id)
+            if cursor in seen_cursors:
+                raise RuntimeError(
+                    f"reservation-get-page cursor did not advance ({cursor}); "
+                    "refusing to return partial reservations")
+            seen_cursors.add(cursor)
 
 
 def phpipam_get(cfg, path):
@@ -131,25 +165,75 @@ def phpipam_addresses(cfg, subnet_id):
 
 def desired_reservations(cfg, mapping):
     family = int(mapping.get("family", 4))
+    if family not in (4, 6):
+        raise ValueError(f"unsupported phpIPAM family {family}; expected 4 or 6")
     wanted = {}
     for addr in phpipam_addresses(cfg, mapping["phpipam_subnet_id"]):
         mac = normalise_mac(addr.get("mac"))
         if not mac or not addr.get("ip"):
             continue
-        res = {"subnet-id": int(mapping["kea_subnet_id"]), "hw-address": mac}
         if family == 4:
-            res["ip-address"] = addr["ip"]
+            if mac in wanted:
+                if wanted[mac].get("ip-address") != addr["ip"]:
+                    raise RuntimeError(
+                        f"multiple IPv4 addresses for MAC {mac} in phpIPAM subnet "
+                        f"{mapping['phpipam_subnet_id']}; DHCPv4 reservations use one ip-address")
+            else:
+                wanted[mac] = {
+                    "subnet-id": int(mapping["kea_subnet_id"]),
+                    "hw-address": mac,
+                    "ip-address": addr["ip"],
+                }
+            res = wanted[mac]
         else:
-            res["ip-addresses"] = [addr["ip"]]
+            # DHCPv6 permits several addresses for one client. Keep them all in
+            # the single reservation rather than overwriting earlier addresses.
+            res = wanted.setdefault(mac, {
+                "subnet-id": int(mapping["kea_subnet_id"]),
+                "hw-address": mac,
+                "ip-addresses": [],
+            })
+            if addr["ip"] not in res["ip-addresses"]:
+                res["ip-addresses"].append(addr["ip"])
         if addr.get("hostname"):
             res["hostname"] = addr["hostname"].strip().lower()
-        wanted[mac] = res
+    for res in wanted.values():
+        if family != 4:
+            res["ip-addresses"].sort()
     return wanted
 
 
 def comparable(host, family):
     keys = ["hw-address", "hostname"] + (["ip-address"] if family == 4 else ["ip-addresses"])
-    return {k: host.get(k) for k in keys if host.get(k) not in (None, "", [])}
+    result = {k: host.get(k) for k in keys if host.get(k) not in (None, "", [])}
+    if "hw-address" in result:
+        result["hw-address"] = normalise_mac(result["hw-address"])
+    if "hostname" in result:
+        result["hostname"] = result["hostname"].strip().lower()
+    if family != 4 and isinstance(result.get("ip-addresses"), list):
+        # Address order is not significant to Kea and must not cause churn.
+        result["ip-addresses"] = sorted(result["ip-addresses"])
+    return result
+
+
+def index_current(hosts, family, subnet_id):
+    """Index current hosts without hiding conflicting duplicate records."""
+    current = {}
+    for host in hosts:
+        mac = normalise_mac(host.get("hw-address"))
+        if not mac:
+            continue
+        if mac in current:
+            # The same host can be returned by more than one backend. Identical
+            # records are harmless; conflicting records need an explicit error
+            # rather than a last-one-wins dictionary overwrite.
+            if comparable(current[mac], family) == comparable(host, family):
+                continue
+            raise RuntimeError(
+                f"multiple different Kea reservations for MAC {mac} in subnet {subnet_id}; "
+                "refusing to reconcile ambiguous records")
+        current[mac] = host
+    return current
 
 
 def sync_subnet(kea, cfg, mapping, dry_run):
@@ -157,21 +241,27 @@ def sync_subnet(kea, cfg, mapping, dry_run):
     service = "dhcp4" if family == 4 else "dhcp6"
     subnet_id = int(mapping["kea_subnet_id"])
     wanted = desired_reservations(cfg, mapping)
-    current = {normalise_mac(h.get("hw-address")): h
-               for h in kea.reservations(service, subnet_id) if h.get("hw-address")}
+    current = index_current(kea.reservations(service, subnet_id), family, subnet_id)
     added = removed = errors = 0
 
     doomed = [mac for mac in current if mac not in wanted]
     if not cfg.get("delete_missing", True):
         doomed = []
+    replacements = [
+        mac for mac, host in current.items()
+        if mac in wanted and comparable(host, family) != comparable(wanted[mac], family)
+    ]
     if current and not wanted and doomed and not cfg.get("allow_empty_source", False):
         raise RuntimeError(
             f"phpIPAM returned no addresses for subnet {mapping['phpipam_subnet_id']}; refusing to remove "
             f"all {len(current)} reservations in Kea subnet {subnet_id} (set allow_empty_source to allow it)")
+    # A replacement is a delete followed by an add, so it consumes the same
+    # safety budget as a reservation which is simply absent from phpIPAM.
+    removals = doomed + replacements
     max_deletes = int(cfg.get("max_deletes", 0) or 0)
-    if max_deletes and len(doomed) > max_deletes:
+    if max_deletes and len(removals) > max_deletes:
         raise RuntimeError(
-            f"{len(doomed)} reservations in Kea subnet {subnet_id} would be removed, more than "
+            f"{len(removals)} reservations in Kea subnet {subnet_id} would be removed, more than "
             f"max_deletes ({max_deletes}); nothing changed")
 
     for mac, host in list(current.items()):

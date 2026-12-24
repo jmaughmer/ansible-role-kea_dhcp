@@ -1,0 +1,97 @@
+---
+# GSS-TSIG principal validation: per-server values are sufficient when the
+# timer is disabled, while an active kinit timer still needs its own principal.
+- name: GSS-TSIG principal assertions
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_facts:
+      os_family: RedHat
+      distribution: Rocky
+      distribution_version: "9.5"
+      distribution_major_version: "9"
+      fips: false
+    kea_dhcp4_enabled: false
+    kea_dhcp6_enabled: false
+    kea_api_enabled: false
+    kea_ddns_enabled: true
+    kea_ddns_forward_domains:
+      - { name: corp.example.com. }
+    kea_ddns_gss_tsig_enabled: true
+    kea_ddns_gss_tsig_server_principal: ""
+    kea_ddns_gss_tsig_client_principal: ""
+    kea_ddns_gss_tsig_kinit_timer_enabled: false
+    kea_ddns_gss_tsig_servers:
+      - id: dc1
+        ip-address: 192.0.2.53
+        server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
+        client-principal: kea-ddns@CORP.EXAMPLE.COM
+  tasks:
+    - name: Per-server principals pass without global fallbacks
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+
+    - name: A server without any effective principal fails clearly
+      block:
+        - name: Include assertions with an incomplete server
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_gss_tsig_servers:
+              - { id: dc1, ip-address: 192.0.2.53 }
+      rescue:
+        - name: Check the effective-principal error
+          ansible.builtin.assert:
+            that: "'Each GSS-TSIG server needs' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: A common per-server client principal satisfies an active timer
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_ddns_gss_tsig_kinit_timer_enabled: true
+        kea_ddns_gss_tsig_servers:
+          - id: dc1
+            ip-address: 192.0.2.53
+            server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
+            client-principal: kea-ddns@CORP.EXAMPLE.COM
+          - id: dc2
+            ip-address: 192.0.2.54
+            server-principal: DNS/dc2.corp.example.com@CORP.EXAMPLE.COM
+            client-principal: kea-ddns@CORP.EXAMPLE.COM
+
+    - name: An active timer without a kinit principal fails clearly
+      block:
+        - name: Include assertions with an active timer and no principal
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_gss_tsig_kinit_timer_enabled: true
+            kea_ddns_gss_tsig_servers:
+              - id: dc1
+                ip-address: 192.0.2.53
+                server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
+                client-principal: kea-ddns-one@CORP.EXAMPLE.COM
+              - id: dc2
+                ip-address: 192.0.2.54
+                server-principal: DNS/dc2.corp.example.com@CORP.EXAMPLE.COM
+                client-principal: kea-ddns-two@CORP.EXAMPLE.COM
+      rescue:
+        - name: Check the kinit-principal error
+          ansible.builtin.assert:
+            that: "'TGT refresh timer needs' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}

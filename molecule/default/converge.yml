@@ -85,8 +85,10 @@
     kea_ddns_forward_domains: [{ name: corp.example.com. }]
     kea_ddns_reverse_domains:
       - { name: 2.0.192.in-addr.arpa. }
+      - { name: 100.51.198.in-addr.arpa. }
       - name: 1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.
         dns-servers: [{ ip-address: "::1", port: 5353 }]
+      - { name: 2.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa. }
     kea_legal_log_enabled: true
     # fapolicyd is installed (not started) by prepare.yml to test the trust file.
     kea_fapolicyd_trusted_files: [/usr/local/bin/kea-molecule-helper]

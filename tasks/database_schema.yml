@@ -4,8 +4,8 @@
   no_log: true
   vars:
     # The password stays out of the command line, where any local user could
-    # read it from /proc/<pid>/cmdline: kea-admin's mysql / psql children pick
-    # it up from MYSQL_PWD / PGPASSWORD instead.
+    # read it from /proc/<pid>/cmdline. kea-admin reads KEA_ADMIN_DB_PASSWORD;
+    # its mysql / psql children use MYSQL_PWD / PGPASSWORD instead.
     __kea_admin_args:
       - "{{ __kea_db_backend_args[__kea_db.type] }}"
       - -u
@@ -19,6 +19,7 @@
   environment:
     MYSQL_PWD: "{{ __kea_db.password if __kea_db.type == 'mysql' else omit }}"
     PGPASSWORD: "{{ __kea_db.password if __kea_db.type == 'postgresql' else omit }}"
+    KEA_ADMIN_DB_PASSWORD: "{{ __kea_db.password }}"
   block:
     - name: Check the Kea schema version
       ansible.builtin.command:

@@ -9,12 +9,12 @@
 {% endfor %}
 {% if kea_ddns_gss_tsig_enabled | bool %}
 {%   set servers = [] %}
-{%   for server in (kea_ddns_gss_tsig_servers if kea_ddns_gss_tsig_servers | length > 0 else kea_ddns_dns_servers) %}
+{%   for server in __kea_ddns_gss_servers %}
 {%     set entry = {"id": server.id | default('dns' ~ loop.index), "domain-names": server['domain-names'] | default([]), "ip-address": server['ip-address'], "port": server.port | default(53) | int} %}
 {#- Server-level principals take precedence over the global ones; each DC
     hosts its own DNS/<fqdn> SPN, so multi-DC setups override per server. -#}
-{%     if server['server-principal'] is defined %}{%       set _ = entry.update({'server-principal': server['server-principal']}) %}{%     endif %}
-{%     if server['client-principal'] is defined %}{%       set _ = entry.update({'client-principal': server['client-principal']}) %}{%     endif %}
+{%     if server['server-principal'] is defined and server['server-principal'] | length > 0 %}{%       set _ = entry.update({'server-principal': server['server-principal']}) %}{%     endif %}
+{%     if server['client-principal'] is defined and server['client-principal'] | length > 0 %}{%       set _ = entry.update({'client-principal': server['client-principal']}) %}{%     endif %}
 {%     set _ = servers.append(entry) %}
 {%   endfor %}
 {%   set params = {
@@ -33,6 +33,10 @@
 {#- ISC: client-keytab and credentials-cache together may cause problems;
     an empty cache variable omits credentials-cache entirely. -#}
 {%   if kea_ddns_gss_tsig_credentials_cache | length == 0 %}{%     set _ = params.pop('credentials-cache') %}{%   endif %}
+{#- Empty globals are not fallbacks: omit them so per-server principals can
+    stand alone. Non-empty entries above override these global values. -#}
+{%   if kea_ddns_gss_tsig_server_principal | length == 0 %}{%     set _ = params.pop('server-principal') %}{%   endif %}
+{%   if kea_ddns_gss_tsig_client_principal | length == 0 %}{%     set _ = params.pop('client-principal') %}{%   endif %}
 {#- Microsoft DNS answers with a signature strict direction verification
     rejects; 'ignore-bad-direction' (global scope, Kea 3.2+) makes the hook
     accept those responses. Older Kea has no such parameter, so leave it out. -#}
