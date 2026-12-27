@@ -1,0 +1,773 @@
+---
+argument_specs:
+  main:
+    short_description: Public variables for the Kea DHCP role
+    description: >-
+      Variables documented in defaults/main.yml. Types describe the public
+      interface; nested Kea configuration objects retain Kea's native keys.
+    options:
+      kea_install_source:
+        type: str
+        choices: [isc, distro]
+        default: isc
+      kea_isc_repo_series:
+        type: str
+        default: "3-0"
+      kea_manage_repo:
+        type: bool
+        default: true
+      kea_isc_repo_file_url:
+        type: str
+      kea_epel_manage:
+        type: bool
+      kea_package_state:
+        type: str
+        choices: [present, latest]
+        default: present
+      kea_extra_packages:
+        type: list
+        elements: str
+        default: []
+      kea_dhcp4_enabled:
+        type: bool
+        default: true
+      kea_dhcp6_enabled:
+        type: bool
+        default: false
+      kea_ddns_enabled:
+        type: bool
+        default: false
+      kea_api_enabled:
+        type: bool
+        default: true
+      kea_validate_config:
+        type: bool
+        default: true
+      kea_port_check:
+        type: bool
+        default: true
+      kea_user:
+        type: str
+        default: ""
+      kea_group:
+        type: str
+        default: ""
+      kea_config_dir:
+        type: str
+        default: /etc/kea
+      kea_lib_dir:
+        type: str
+        default: /var/lib/kea
+      kea_log_dir:
+        type: str
+        default: /var/log/kea
+      kea_socket_dir:
+        type: str
+        default: /var/run/kea
+      kea_hooks_dir:
+        type: str
+        default: /usr/lib64/kea/hooks
+      kea_dhcp4_interfaces:
+        type: list
+        elements: str
+        default: []
+      kea_dhcp6_interfaces:
+        type: list
+        elements: str
+        default: []
+      kea_dhcp4_socket_type:
+        type: str
+        choices: [raw, udp]
+        default: raw
+      kea_interfaces_service_sockets_max_retries:
+        type: int
+        default: 5
+      kea_interfaces_service_sockets_retry_wait_time:
+        type: int
+        default: 5000
+      kea_dhcp4_valid_lifetime:
+        type: int
+        default: 4000
+      kea_dhcp4_renew_timer:
+        type: int
+        default: 1000
+      kea_dhcp4_rebind_timer:
+        type: int
+        default: 2000
+      kea_dhcp4_min_valid_lifetime:
+        type: int
+      kea_dhcp4_max_valid_lifetime:
+        type: int
+      kea_dhcp4_offer_lifetime:
+        type: int
+      kea_dhcp4_authoritative:
+        type: bool
+        default: false
+      kea_dhcp4_match_client_id:
+        type: bool
+        default: true
+      kea_dhcp6_valid_lifetime:
+        type: int
+        default: 4000
+      kea_dhcp6_preferred_lifetime:
+        type: int
+        default: 3000
+      kea_dhcp6_renew_timer:
+        type: int
+        default: 1000
+      kea_dhcp6_rebind_timer:
+        type: int
+        default: 2000
+      kea_dhcp6_min_valid_lifetime:
+        type: int
+      kea_dhcp6_max_valid_lifetime:
+        type: int
+      kea_dhcp6_min_preferred_lifetime:
+        type: int
+      kea_dhcp6_max_preferred_lifetime:
+        type: int
+      kea_dhcp6_server_id:
+        type: dict
+        default: {}
+      kea_dhcp4_option_data:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_option_data:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_option_def:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_option_def:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_client_classes:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_client_classes:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_subnets:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_shared_networks:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_reservations:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_subnets:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_shared_networks:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_reservations:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_host_reservation_identifiers:
+        type: list
+        elements: str
+        default: [hw-address, client-id]
+      kea_dhcp6_host_reservation_identifiers:
+        type: list
+        elements: str
+        default: [hw-address, duid]
+      kea_reservations_global:
+        type: bool
+        default: false
+      kea_reservations_in_subnet:
+        type: bool
+        default: true
+      kea_reservations_out_of_pool:
+        type: bool
+        default: false
+      kea_dhcp4_lease_database:
+        type: dict
+      kea_dhcp6_lease_database:
+        type: dict
+      kea_hosts_database:
+        type: dict
+        default: {}
+      kea_dhcp4_hosts_database:
+        type: dict
+      kea_dhcp6_hosts_database:
+        type: dict
+      kea_db_init:
+        type: bool
+        default: false
+      kea_multi_threading_enabled:
+        type: bool
+        default: true
+      kea_dhcp4_thread_pool_size:
+        type: int
+      kea_dhcp4_packet_queue_size:
+        type: int
+      kea_dhcp6_thread_pool_size:
+        type: int
+      kea_dhcp6_packet_queue_size:
+        type: int
+      kea_cache_threshold:
+        type: float
+        default: 0.25
+      kea_calculate_tee_times:
+        type: bool
+        default: false
+      kea_parked_packet_limit:
+        type: int
+        default: 256
+      kea_early_global_reservations_lookup:
+        type: bool
+        default: false
+      kea_sysctl_manage:
+        type: bool
+        default: true
+      kea_sysctl_settings:
+        type: dict
+      kea_systemd_override_manage:
+        type: bool
+        default: true
+      kea_systemd_limit_nofile:
+        type: int
+        default: 65536
+      kea_systemd_restart:
+        type: str
+        default: on-failure
+      kea_systemd_restart_sec:
+        type: int
+        default: 5
+      kea_systemd_environment:
+        type: dict
+        default: {}
+      kea_log_output:
+        type: str
+        choices: [file, syslog, stdout, stderr]
+        default: file
+      kea_log_severity:
+        type: str
+        default: INFO
+      kea_log_debuglevel:
+        type: int
+        default: 0
+      kea_log_maxsize:
+        type: int
+        default: 10485760
+      kea_log_maxver:
+        type: int
+        default: 8
+      kea_log_flush:
+        type: bool
+        default: true
+      kea_log_pattern:
+        type: str
+        default: ""
+      kea_log_syslog_name:
+        type: str
+        default: ""
+      kea_dhcp4_extra_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_extra_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_extra_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_ctrl_agent_extra_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp4_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_ctrl_agent_loggers:
+        type: list
+        elements: dict
+        default: []
+      kea_legal_log_enabled:
+        type: bool
+        default: false
+      kea_legal_log_path:
+        type: str
+      kea_legal_log_base_name_v4:
+        type: str
+        default: kea-legal4
+      kea_legal_log_base_name_v6:
+        type: str
+        default: kea-legal6
+      kea_legal_log_parameters:
+        type: dict
+        default: {}
+      kea_api_mode:
+        type: str
+        choices: [auto, daemon, ctrl_agent]
+        default: auto
+      kea_api_host:
+        type: str
+        default: 127.0.0.1
+      kea_api_dhcp4_port:
+        type: int
+        default: 8004
+      kea_api_dhcp6_port:
+        type: int
+        default: 8006
+      kea_api_ddns_port:
+        type: int
+        default: 8053
+      kea_ctrl_agent_port:
+        type: int
+        default: 8000
+      kea_api_users:
+        type: list
+        elements: dict
+        default: []
+      kea_api_auth_realm:
+        type: str
+        default: kea-api
+      kea_api_allow_unauthenticated:
+        type: bool
+        default: false
+      kea_api_tls_enabled:
+        type: bool
+        default: false
+      kea_api_tls_cert_file:
+        type: str
+      kea_api_tls_key_file:
+        type: str
+      kea_api_tls_ca_file:
+        type: str
+      kea_api_tls_cert_required:
+        type: bool
+        default: false
+      ssl_certificates:
+        type: list
+        elements: dict
+        default: []
+      kea_api_tls_certificate:
+        type: str
+        default: ""
+      kea_api_tls_ca_content:
+        type: str
+        default: ""
+      kea_hook_lease_cmds:
+        type: bool
+        default: true
+      kea_hook_host_cmds:
+        type: bool
+        default: true
+      kea_hook_stat_cmds:
+        type: bool
+        default: true
+      kea_hook_subnet_cmds:
+        type: bool
+        default: false
+      kea_dhcp4_extra_hooks:
+        type: list
+        elements: dict
+        default: []
+      kea_dhcp6_extra_hooks:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_extra_hooks:
+        type: list
+        elements: dict
+        default: []
+      kea_ping_check_enabled:
+        type: bool
+        default: false
+      kea_ping_check_min_ping_requests:
+        type: int
+        default: 1
+      kea_ping_check_reply_timeout:
+        type: int
+        default: 100
+      kea_ping_check_cltt_secs:
+        type: int
+        default: 60
+      kea_ping_check_channel_threads:
+        type: int
+        default: 0
+      kea_phpipam_sync_enabled:
+        type: bool
+        default: false
+      kea_phpipam_url:
+        type: str
+        default: https://phpipam.example.com
+      kea_phpipam_app_id:
+        type: str
+        default: kea
+      kea_phpipam_token:
+        type: str
+        default: ""
+      kea_phpipam_verify_tls:
+        type: bool
+        default: true
+      kea_phpipam_ca_file:
+        type: str
+        default: ""
+      kea_phpipam_subnet_map:
+        type: list
+        elements: dict
+        default: []
+      kea_phpipam_api_urls:
+        type: dict
+        default: {}
+      kea_phpipam_api_user:
+        type: str
+      kea_phpipam_api_password:
+        type: str
+      kea_phpipam_api_verify_tls:
+        type: bool
+        default: true
+      kea_phpipam_api_ca_file:
+        type: str
+      kea_phpipam_api_cert_file:
+        type: str
+      kea_phpipam_api_key_file:
+        type: str
+      kea_phpipam_delete_missing:
+        type: bool
+        default: true
+      kea_phpipam_allow_empty_source:
+        type: bool
+        default: false
+      kea_phpipam_max_deletes:
+        type: int
+        default: 0
+      kea_phpipam_sync_interval:
+        type: str
+        default: 5min
+      kea_ha_enabled:
+        type: bool
+        default: false
+      kea_ha_mode:
+        type: str
+        choices: [hot-standby, load-balancing, passive-backup]
+        default: hot-standby
+      kea_ha_this_server_name:
+        type: str
+      kea_ha_peers:
+        type: list
+        elements: dict
+        default: []
+      kea_ha_heartbeat_delay:
+        type: int
+        default: 10000
+      kea_ha_max_response_delay:
+        type: int
+        default: 60000
+      kea_ha_max_ack_delay:
+        type: int
+        default: 5000
+      kea_ha_max_unacked_clients:
+        type: int
+        default: 5
+      kea_ha_max_rejected_lease_updates:
+        type: int
+        default: 10
+      kea_ha_sync_timeout:
+        type: int
+        default: 60000
+      kea_ha_sync_page_limit:
+        type: int
+        default: 10000
+      kea_ha_delayed_updates_limit:
+        type: int
+        default: 0
+      kea_ha_send_lease_updates:
+        type: bool
+        default: true
+      kea_ha_sync_leases:
+        type: bool
+        default: true
+      kea_ha_wait_backup_ack:
+        type: bool
+        default: false
+      kea_ha_auto_failover:
+        type: bool
+        default: true
+      kea_ha_dedicated_listener:
+        type: bool
+        default: true
+      kea_ha_dhcp4_port:
+        type: int
+        default: 8001
+      kea_ha_dhcp6_port:
+        type: int
+        default: 8002
+      kea_ha_listener_threads:
+        type: int
+        default: 0
+      kea_ha_client_threads:
+        type: int
+        default: 0
+      kea_ha_basic_auth_user:
+        type: str
+        default: ""
+      kea_ha_basic_auth_password:
+        type: str
+        default: ""
+      kea_ha_tls_enabled:
+        type: bool
+        default: false
+      kea_ha_tls_cert_file:
+        type: str
+      kea_ha_tls_key_file:
+        type: str
+      kea_ha_tls_ca_file:
+        type: str
+      kea_ha_tls_certificate:
+        type: str
+      kea_ha_tls_ca_content:
+        type: str
+        default: ""
+      kea_ha_tls_require_client_certs:
+        type: bool
+        default: true
+      kea_ha_extra_parameters:
+        type: dict
+        default: {}
+      kea_pxe_enabled:
+        type: bool
+        default: false
+      kea_pxe_next_server:
+        type: str
+        default: ""
+      kea_pxe_server_hostname:
+        type: str
+        default: ""
+      kea_pxe_v4_architectures:
+        type: list
+        elements: dict
+        default:
+          - { name: PXE_BIOS, arch: "0x0000", boot_file: pxelinux.0 }
+          - { name: PXE_UEFI_IA32, arch: "0x0006", boot_file: bootia32.efi }
+          - { name: PXE_UEFI_X64, arch: "0x0007", boot_file: shimx64.efi }
+          - { name: PXE_UEFI_BC, arch: "0x0009", boot_file: shimx64.efi }
+          - { name: PXE_UEFI_ARM64, arch: "0x000b", boot_file: shimaa64.efi }
+      kea_pxe_http_boot_url_x64:
+        type: str
+        default: ""
+      kea_pxe_http_boot_url_arm64:
+        type: str
+        default: ""
+      kea_pxe_ipxe_script_url:
+        type: str
+        default: ""
+      kea_pxe_v6_architectures:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_ip_address:
+        type: str
+        default: 127.0.0.1
+      kea_ddns_port:
+        type: int
+        default: 53001
+      kea_ddns_dns_server_timeout:
+        type: int
+        default: 500
+      kea_ddns_max_queue_size:
+        type: int
+        default: 1024
+      kea_ddns_send_updates:
+        type: bool
+        default: true
+      kea_ddns_override_client_update:
+        type: bool
+        default: true
+      kea_ddns_override_no_update:
+        type: bool
+        default: true
+      kea_ddns_replace_client_name:
+        type: str
+        choices: [never, always, when-present, when-not-present]
+        default: when-not-present
+      kea_ddns_generated_prefix:
+        type: str
+        default: dhcp
+      kea_ddns_qualifying_suffix:
+        type: str
+        default: ""
+      kea_ddns_update_on_renew:
+        type: bool
+        default: false
+      kea_ddns_conflict_resolution_mode:
+        type: str
+        default: check-with-dhcid
+      kea_ddns_ttl_percent:
+        type: int
+      kea_hostname_char_set:
+        type: str
+        default: "[^A-Za-z0-9.-]"
+      kea_hostname_char_replacement:
+        type: str
+        default: "-"
+      kea_ddns_dns_servers:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_forward_domains:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_reverse_domains:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_tsig_keys:
+        type: list
+        elements: dict
+        default: []
+      kea_ddns_gss_tsig_enabled:
+        type: bool
+        default: false
+      kea_ddns_gss_tsig_server_principal:
+        type: str
+        default: ""
+      kea_ddns_gss_tsig_client_principal:
+        type: str
+        default: ""
+      kea_ddns_gss_tsig_keytab_path:
+        type: str
+      kea_ddns_gss_tsig_keytab_b64:
+        type: str
+        default: ""
+      kea_ddns_gss_tsig_keytab_src:
+        type: str
+        default: ""
+      kea_ddns_gss_tsig_credentials_cache:
+        type: str
+      kea_ddns_gss_tsig_tkey_lifetime:
+        type: int
+        default: 3600
+      kea_ddns_gss_tsig_rekey_interval:
+        type: int
+        default: 2700
+      kea_ddns_gss_tsig_retry_interval:
+        type: int
+        default: 120
+      kea_ddns_gss_tsig_tkey_protocol:
+        type: str
+        default: TCP
+      kea_ddns_gss_tsig_gss_replay_flag:
+        type: bool
+        default: false
+      kea_ddns_gss_tsig_fallback:
+        type: bool
+        default: false
+      kea_ddns_gss_tsig_ignore_bad_direction:
+        type: bool
+        default: true
+      kea_ddns_gss_tsig_kinit_timer_enabled:
+        type: bool
+        default: true
+      kea_ddns_gss_tsig_kinit_interval:
+        type: str
+        default: 6h
+      kea_ddns_gss_tsig_kinit_principal:
+        type: str
+        default: ""
+      kea_ddns_gss_tsig_servers:
+        type: list
+        elements: dict
+        default: []
+      kea_krb5_manage:
+        type: bool
+        default: false
+      kea_krb5_realm:
+        type: str
+        default: ""
+      kea_krb5_kdcs:
+        type: list
+        elements: str
+        default: []
+      kea_firewalld_manage:
+        type: bool
+        default: true
+      kea_firewalld_zone:
+        type: str
+        default: public
+      kea_firewalld_open_api:
+        type: bool
+      kea_firewalld_ha_restrict_to_peers:
+        type: bool
+        default: true
+      kea_firewalld_remove_stale:
+        type: bool
+        default: true
+      kea_selinux_manage:
+        type: bool
+        default: true
+      kea_selinux_port_type:
+        type: str
+        default: ""
+      kea_selinux_restore_contexts:
+        type: bool
+        default: true
+      kea_selinux_booleans:
+        type: dict
+        default: {}
+      kea_selinux_fcontexts:
+        type: list
+        elements: dict
+        default: []
+      kea_selinux_permissive_domain:
+        type: bool
+        default: false
+      kea_selinux_domain:
+        type: str
+        default: kea_t
+      kea_fapolicyd_manage:
+        type: bool
+        default: true
+      kea_fapolicyd_trust_file:
+        type: str
+        default: kea-dhcp
+      kea_fapolicyd_trusted_files:
+        type: list
+        elements: str
+        default: []
+      kea_fips_required:
+        type: bool
+        default: false
+      kea_crypto_policy:
+        type: str
+        default: ""
+      kea_dhcp4_extra_config:
+        type: dict
+        default: {}
+      kea_dhcp6_extra_config:
+        type: dict
+        default: {}
+      kea_ddns_extra_config:
+        type: dict
+        default: {}
+      kea_ctrl_agent_extra_config:
+        type: dict
+        default: {}

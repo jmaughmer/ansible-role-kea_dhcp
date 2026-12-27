@@ -47,3 +47,4 @@
           - not (__kea_api_daemon | bool)
           - __kea_ctrl_agent_active | bool
         fail_msg: "wrong runtime facts: {{ __kea_version }} daemon={{ __kea_api_daemon }} ctrl={{ __kea_ctrl_agent_active }}"
+        quiet: true

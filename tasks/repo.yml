@@ -26,7 +26,7 @@
       ansible.builtin.command: >-
         dnf -q makecache -y --disablerepo='*'
         --enablerepo='isc-kea-{{ kea_isc_repo_series }}*'
-      when: __kea_repo_file is changed
+      when: __kea_repo_file is defined and __kea_repo_file is changed
       changed_when: true
 
 # ISC packages link against log4cplus, which only EPEL ships; distro Kea on

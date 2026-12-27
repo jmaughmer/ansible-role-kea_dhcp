@@ -649,8 +649,10 @@ kea_ddns_gss_tsig_ignore_bad_direction: true
 kea_ddns_gss_tsig_kinit_timer_enabled: true
 # systemd time period (e.g. 6h, 3600s).
 kea_ddns_gss_tsig_kinit_interval: 6h
-# Principal kinit authenticates as. Defaults to the client principal.
-kea_ddns_gss_tsig_kinit_principal: "{{ kea_ddns_gss_tsig_client_principal }}"
+# Principal kinit authenticates as. Empty uses the global client principal,
+# or the common per-server principal when all servers agree. Multiple
+# per-server client principals require this variable to be set explicitly.
+kea_ddns_gss_tsig_kinit_principal: ""
 # Servers the hook negotiates with; defaults to kea_ddns_dns_servers. Each
 # entry may carry its own 'server-principal' (and 'client-principal'), which
 # take precedence over the global values - required when every server hosts

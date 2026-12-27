@@ -11,14 +11,14 @@
 # through it. All Proxmox connection details live in the driver's secrets
 # file on the control machine, not here.
 #
-# Default VMIDs are the repo's 9220-9221 band, via LAB_VMID_0/1 so the lab's
-# `mlab` runner can claim a free band per run and allow parallel runs of this
-# repo; a plain molecule test uses the pinned band, one lab run at a time.
+# mlab claims a VMID from the 9400–9499 band and supplies LAB_VMID_0/1, so
+# parallel runs of this role never share a VM. MLAB_RESUME=1 resumes an
+# existing lab run instead of allocating a fresh one.
 #
 # Run on the lab's molecule control machine:
-#   /root/labnet/mlab test -s default              # parallel-safe, recommended
-#   molecule test                                  # pinned band
-#   LAB_TEMPLATE_EL9=template-alma8 molecule test  # exercise the EL8 box too
+#   /root/labnet/mlab test -s default
+#   MLAB_RESUME=1 /root/labnet/mlab test -s default
+#   LAB_TEMPLATE_EL9=template-alma8 /root/labnet/mlab test -s default
 role_name_check: 1
 
 dependency:
@@ -45,11 +45,11 @@ driver:
 platforms:
   - name: kea-default-el9
     template_name: ${LAB_TEMPLATE_EL9:-template-alma9}
-    newid: ${LAB_VMID_0:-9220}
+    newid: ${LAB_VMID_0}
 
   - name: kea-default-el10
     template_name: ${LAB_TEMPLATE_EL10:-template-alma10}
-    newid: ${LAB_VMID_1:-9221}
+    newid: ${LAB_VMID_1}
 
 provisioner:
   name: ansible

@@ -32,6 +32,7 @@
   loop_control:
     label: "{{ item.user }}"
   no_log: true
+  diff: false
   notify: Reload kea
 
 - name: Write API user files
@@ -87,6 +88,7 @@
     - kea_ha_enabled | bool
     - kea_ha_basic_auth_user | length > 0
   no_log: true
+  diff: false
   notify:
     - Reload kea-dhcp4
     - Reload kea-dhcp6
@@ -150,6 +152,7 @@
         mode: "0640"
       when: kea_ddns_gss_tsig_keytab_b64 | length > 0
       no_log: true
+      diff: false
       notify: Restart kea-dhcp-ddns
 
     - name: Deploy the DDNS keytab from a file
@@ -162,6 +165,8 @@
       when:
         - kea_ddns_gss_tsig_keytab_b64 | length == 0
         - kea_ddns_gss_tsig_keytab_src | length > 0
+      no_log: true
+      diff: false
       notify: Restart kea-dhcp-ddns
 
     - name: Configure the Kerberos realm
@@ -223,7 +228,8 @@
             daemon_reload: true
 
 - name: Configure kea-dhcp4
-  # The file can hold database passwords and TSIG secrets; keep them out of --diff.
+  # The file can hold database passwords and TSIG secrets; keep them out of output.
+  no_log: true
   diff: false
   ansible.builtin.template:
     src: kea-dhcp4.conf.j2
@@ -236,7 +242,8 @@
   notify: Reload kea-dhcp4
 
 - name: Configure kea-dhcp6
-  # The file can hold database passwords and TSIG secrets; keep them out of --diff.
+  # The file can hold database passwords and TSIG secrets; keep them out of output.
+  no_log: true
   diff: false
   ansible.builtin.template:
     src: kea-dhcp6.conf.j2
@@ -284,7 +291,8 @@
         - __kea_source.gss_tsig_packages | length == 0
 
 - name: Configure kea-dhcp-ddns
-  # The file can hold database passwords and TSIG secrets; keep them out of --diff.
+  # The file can hold database passwords and TSIG secrets; keep them out of output.
+  no_log: true
   diff: false
   ansible.builtin.template:
     src: kea-dhcp-ddns.conf.j2
@@ -306,6 +314,8 @@
   notify: Restart kea-dhcp-ddns
 
 - name: Configure kea-ctrl-agent
+  no_log: true
+  diff: false
   ansible.builtin.template:
     src: kea-ctrl-agent.conf.j2
     dest: "{{ kea_config_dir }}/kea-ctrl-agent.conf"

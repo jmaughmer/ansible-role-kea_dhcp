@@ -1,6 +1,10 @@
 ---
 # Focused live coverage for the phpIPAM and GSS-TSIG fixes. The scenario uses
 # local fixtures, so it needs no external AD or phpIPAM credentials.
+# mlab supplies LAB_VMID from its 9400–9499 band; MLAB_RESUME=1 resumes a run.
+# Run on the lab's molecule control machine:
+#   /root/labnet/mlab test -s integrations
+#   MLAB_RESUME=1 /root/labnet/mlab test -s integrations
 role_name_check: 1
 
 dependency:
@@ -24,7 +28,7 @@ driver:
 platforms:
   - name: kea-integrations-el10
     template_name: ${LAB_TEMPLATE_EL10:-template-alma10}
-    newid: ${LAB_VMID_0:-9220}
+    newid: ${LAB_VMID}
 
 provisioner:
   name: ansible

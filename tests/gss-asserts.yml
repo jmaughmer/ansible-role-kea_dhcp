@@ -95,3 +95,33 @@
             msgs: >-
               {{ ansible_failed_result.results | default([ansible_failed_result])
                  | map(attribute='msg') | join(' ') }}
+
+    - name: A global client principal does not replace an explicit kinit principal
+      block:
+        - name: Include assertions with distinct per-server principals and a global fallback
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_gss_tsig_kinit_timer_enabled: true
+            kea_ddns_gss_tsig_client_principal: global-ddns@CORP.EXAMPLE.COM
+            kea_ddns_gss_tsig_kinit_principal: ""
+            kea_ddns_gss_tsig_servers:
+              - id: dc1
+                ip-address: 192.0.2.53
+                server-principal: DNS/dc1.corp.example.com@CORP.EXAMPLE.COM
+                client-principal: kea-ddns-one@CORP.EXAMPLE.COM
+              - id: dc2
+                ip-address: 192.0.2.54
+                server-principal: DNS/dc2.corp.example.com@CORP.EXAMPLE.COM
+                client-principal: kea-ddns-two@CORP.EXAMPLE.COM
+      rescue:
+        - name: Check that the global fallback is rejected
+          ansible.builtin.assert:
+            that: "'TGT refresh timer needs' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}

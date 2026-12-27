@@ -231,8 +231,11 @@ __kea_ddns_gss_client_principals: >-
 __kea_ddns_gss_unique_client_principals: "{{ __kea_ddns_gss_client_principals | unique | list }}"
 __kea_ddns_kinit_principal: >-
   {{ (kea_ddns_gss_tsig_kinit_principal | default('')) if (kea_ddns_gss_tsig_kinit_principal | default('')) | length > 0
-     else ((kea_ddns_gss_tsig_client_principal | default('')) if (kea_ddns_gss_tsig_client_principal | default('')) | length > 0
-           else (__kea_ddns_gss_unique_client_principals | first | default(''))) }}
+     else ((kea_ddns_gss_tsig_client_principal | default(''))
+           if __kea_ddns_gss_unique_client_principals | length <= 1
+           and (kea_ddns_gss_tsig_client_principal | default('')) | length > 0
+           else ((__kea_ddns_gss_unique_client_principals | first | default(''))
+                 if __kea_ddns_gss_unique_client_principals | length <= 1 else '')) }}
 
 # DDNS zone name formats: forward zones are fully qualified domain names,
 # IPv4 reverse zones carry one decimal octet per label, IPv6 reverse zones

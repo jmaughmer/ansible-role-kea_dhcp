@@ -97,6 +97,7 @@
       ansible.builtin.assert:
         that: integration_keytab_after.stat.exists
         fail_msg: "{{ integration_client_add }} {{ integration_dns_add }} {{ integration_keytab_export }}"
+        quiet: true
 
     - name: Start the local KDC
       ansible.builtin.systemd:

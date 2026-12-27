@@ -32,6 +32,7 @@
       ansible.builtin.assert:
         that: ansible_facts.services['kea-ctrl-agent.service'].state | default('stopped') != 'running'
         fail_msg: kea-ctrl-agent is running although the daemons serve the API
+        quiet: true
       when: not ctrl_agent | bool
 
     - name: Re-check configuration files
@@ -86,6 +87,7 @@
           - dhcp4['multi-threading']['enable-multi-threading']
           - hooks | select('search', 'libdhcp_host_cmds.so') | list | length == 1
           - hooks | select('search', 'libdhcp_legal_log.so') | list | length == 1
+        quiet: true
       vars:
         dhcp4: "{{ config4.json[0].arguments.Dhcp4 }}"
         classes: "{{ dhcp4['client-classes'] | map(attribute='name') | list }}"
@@ -114,6 +116,7 @@
           - >-
             subnet2['option-data'] | map(attribute='name') | list
             is superset(['routers', 'domain-name-servers', 'domain-name', 'domain-search'])
+        quiet: true
       vars:
         dhcp4: "{{ config4.json[0].arguments.Dhcp4 }}"
         libraries: "{{ dhcp4['hooks-libraries'] | map(attribute='library') | map('basename') | list }}"
@@ -133,6 +136,7 @@
         # CAP_NET_RAW is capability bit 13.
         that: (capeff.stdout | int(base=16)) // 8192 % 2 == 1
         fail_msg: "kea-dhcp4 lacks CAP_NET_RAW (CapEff {{ capeff.stdout }})"
+        quiet: true
 
     - name: Fetch the running DHCPv6 and DDNS configurations
       ansible.builtin.uri:
@@ -169,6 +173,7 @@
           - v6zone['dns-servers'] | length == 1
           - v6zone['dns-servers'][0]['ip-address'] == '::1'
           - v6zone['dns-servers'][0]['port'] == 5353
+        quiet: true
       vars:
         dhcp6: "{{ config_v6_d2.results[0].json[0].arguments.Dhcp6 }}"
         d2: "{{ config_v6_d2.results[1].json[0].arguments.DhcpDdns }}"
@@ -260,6 +265,7 @@
           - "'net.core.netdev_max_backlog=5000' in tuning"
           - "'net.ipv4.udp_rmem_min=16384' in tuning"
         fail_msg: "90-kea.conf contains: {{ tuning }}"
+        quiet: true
       vars:
         tuning: "{{ (sysctl_tuning.content | b64decode) | replace(' ', '') | replace('\t', '') }}"
 
@@ -279,6 +285,7 @@
         that: >-
           '/usr/local/bin/kea-molecule-helper ' ~ helper.stat.size ~ ' ' ~ helper.stat.checksum
           in (trust.content | b64decode)
+        quiet: true
 
     - name: Start a non-Kea listener on a spare port
       ansible.builtin.shell: setsid nohup python3 -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 & echo $!
@@ -312,6 +319,7 @@
               - "'already in use' in ansible_failed_result.msg"
               - "':8099' in ansible_failed_result.msg"
             fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
 
       always:
         - name: Stop the listener

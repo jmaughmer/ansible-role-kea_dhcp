@@ -37,6 +37,7 @@
       max_deletes: "{{ kea_phpipam_max_deletes | int }}"
       subnet_map: "{{ kea_phpipam_subnet_map }}"
   no_log: true
+  diff: false
 
 - name: Install the phpIPAM sync units
   ansible.builtin.template:

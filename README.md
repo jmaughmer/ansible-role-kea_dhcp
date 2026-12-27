@@ -13,7 +13,7 @@ Features:
 - Dynamic DNS via `kea-dhcp-ddns`, aimed at Microsoft DNS. Secure-only zones work through GSS-TSIG (Kerberos).
 - Logging options: file, syslog or stdout, with severity, rotation, extra loggers and forensic lease logging.
 - SELinux port and file labeling, a fapolicyd trust file for non-RPM files, and FIPS checks (TSIG algorithms, crypto policy for AD Kerberos).
-- Configuration changes are applied with a reload, so Kea keeps its leases in memory and HA keeps its state. Only package, systemd and certificate changes restart Kea.
+- Configuration changes are applied with a reload, so Kea keeps its leases in memory and HA keeps its state. Package, systemd and certificate changes restart Kea; `kea-dhcp-ddns` also restarts on configuration changes because the GSS-TSIG hook reads its credentials during startup.
 - Molecule tests on the Proxmox test lab's VMs (EL9 and EL10, SELinux enforcing): DHCPv4/v6, DDNS, PXE, the control API, reservations, logging, kernel sysctl tuning and the fapolicyd trust file; see **Testing**.
 
 ## Requirements
@@ -688,6 +688,7 @@ When firewalld is running (`kea_firewalld_manage`, zone `kea_firewalld_zone`):
 **Configuration changes.** Configuration, password-file and HA changes reload the daemons. A reload sends SIGHUP through the units' `ExecReload`. Kea re-reads its files, keeps its in-memory leases, and HA keeps its state. Package upgrades, systemd drop-in changes, SELinux port changes and new certificates restart the affected daemons. In a cluster a restart makes HA resync with the partner, so:
 
 - Run plays with `serial: 1`, and wait for `ha-heartbeat` to report the normal state before the next node (see the example under [High availability](#high-availability)).
+- DHCP configuration changes normally reload `kea-dhcp4` and `kea-dhcp6`, preserving leases and HA state. `kea-dhcp-ddns` intentionally restarts instead: its GSS-TSIG hook consumes `client-keytab` and `credentials-cache` in `configure()` at process start, and a SIGHUP reload can leave the hook using stale credential setup. A restart briefly interrupts DDNS while the DHCP servers retry their NCRs.
 - With `kea_package_state: latest`, upgrade one node at a time, and read ISC's release notes first. HA peers should run the same Kea version except during the upgrade.
 
 **Health checks.** These commands go to a daemon's API (`:8004` for DHCPv4), or to kea-ctrl-agent with `"service": ["dhcp4"]`:
@@ -752,13 +753,18 @@ See [CHANGELOG.md](CHANGELOG.md) for changes that need action when upgrading the
 
 ## Testing
 
-Tests run on the Proxmox test lab. `molecule test` converges two real KVM VMs cloned from the
-lab's fleet onto its isolated labnet network — EL9 and EL10 side by side, SELinux enforcing and
-firewalld managed when present — and covers DHCPv4/v6, DDNS, PXE, the control API, run-time reservations,
-logging, kernel sysctl tuning and the port check, converging a second time to prove idempotence
-before `verify.yml` checks every daemon, the API answers, the configuration, the sysctl tuning
-file and the fapolicyd trust file. The
-sequence is destroy → syntax → create → prepare → converge → idempotence → verify → destroy.
+Tests run on the Proxmox test lab through `/root/labnet/mlab`. The `default` scenario converges
+two real KVM VMs cloned from the lab's fleet onto its isolated labnet network — EL9 and EL10 side
+by side, SELinux enforcing and firewalld managed when present — and covers DHCPv4/v6, DDNS, PXE,
+the control API, run-time reservations, logging, kernel sysctl tuning and the port check. It
+converges a second time to prove idempotence before `verify.yml` checks every daemon, the API
+answers, the configuration, the sysctl tuning file and the fapolicyd trust file. The sequence is
+destroy → syntax → create → prepare → converge → idempotence → verify → destroy.
+
+```bash
+/root/labnet/mlab test -s default
+MLAB_RESUME=1 /root/labnet/mlab test -s default
+```
 
 The focused `integrations` scenario uses one EL10 VM with local MariaDB, mock phpIPAM and
 Kerberos KDC fixtures. It exercises SQL-backed reservation reconciliation, the phpIPAM sync
@@ -766,28 +772,38 @@ service, GSS-TSIG rendering, and a real kinit/klist/kvno cycle without external 
 
 ```bash
 /root/labnet/mlab test -s integrations
+MLAB_RESUME=1 /root/labnet/mlab test -s integrations
 ```
 
-Tests run on the lab's molecule control machine: `molecule`, `molecule-proxmox` and the role's
-collections are preinstalled there, and the driver's connection secrets and SSH key live only in
-its own config files. Nothing lab-specific is in this repo beyond the fleet template names and
-the default VMID band (9220–9221); hosts, tokens and subnets never leave the control machine.
-The Test Lab project's `molecule-labnet/` directory documents the lab itself.
-`LAB_TEMPLATE_EL9`/`LAB_TEMPLATE_EL10` pick each box's template (`template-alma8`,
-`template-alma9` or `template-alma10`):
+`mlab` claims a free VMID in the 9400–9499 band and an isolated ephemeral directory for each run,
+allowing parallel runs. `MLAB_RESUME=1` resumes the existing run. The VMIDs are supplied as
+`LAB_VMID_0` and `LAB_VMID_1` for `default`, or `LAB_VMID` for `integrations`; the scenarios have
+no fallback VMID. Tests run on the lab's molecule control machine, where `molecule`,
+`molecule-proxmox` and the role's collections are preinstalled. The driver's connection secrets
+and SSH key live only in its own config files, and hosts, tokens and subnets never leave the
+control machine. The Test Lab project's `molecule-labnet/` directory documents the lab itself.
+
+The lab overrides are:
+
+| Variable | Purpose | Scenario default |
+|---|---|---|
+| `LAB_PROXMOX_SECRETS` | Proxmox connection secrets file | `/root/.config/molecule/proxmox-secrets.yml` |
+| `LAB_NODE` | Proxmox node | `galactica` |
+| `LAB_SSH_USER` | Driver SSH user | `labadmin` |
+| `LAB_SSH_KEY` | Driver SSH identity file | `/root/.ssh/id_ed25519` |
+| `LAB_FULL` | Full VM clone | `true` |
+| `LAB_STORAGE` | Proxmox storage | `galactica-fast` |
+| `LAB_POOL` | Proxmox resource pool | `testlab` |
+| `LAB_TIMEOUT` | Driver timeout in seconds | `300` |
+| `LAB_TEMPLATE_EL9` | EL9/EL8 template for `default` | `template-alma9` |
+| `LAB_TEMPLATE_EL10` | EL10 template | `template-alma10` |
+| `LAB_VMID_0`, `LAB_VMID_1` | VMIDs supplied by `mlab` for `default` | required; no fallback |
+| `LAB_VMID` | VMID supplied by `mlab` for `integrations` | required; no fallback |
+
+For example, exercise EL8 with the pinned ansible-core 2.16 / Python 3.6 control environment:
 
 ```bash
-molecule test                                   # EL9 + EL10
-LAB_TEMPLATE_EL9=template-alma8 molecule test   # exercise EL8; use the pinned ansible-core 2.16 / Python 3.6 control environment
-```
-
-The VMIDs come from `LAB_VMID_0/1` and default to the pinned 9220–9221 band, so a plain
-`molecule test` means one lab run of this repo at a time. For several runs of this repo at once,
-use the lab's `mlab` wrapper, which claims a free VMID band (and an isolated ephemeral
-directory) per run:
-
-```bash
-/root/labnet/mlab test -s default               # parallel-safe run on the control machine
+LAB_TEMPLATE_EL9=template-alma8 /root/labnet/mlab test -s default
 ```
 
 Lint with `yamllint .` and `ansible-lint` (configured by [`.yamllint`](.yamllint) and

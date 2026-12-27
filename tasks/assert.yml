@@ -275,12 +275,11 @@
       - __kea_ddns_kinit_principal | length > 0
       - >-
         __kea_ddns_gss_unique_client_principals | length <= 1 or
-        kea_ddns_gss_tsig_kinit_principal | default('') | length > 0 or
-        kea_ddns_gss_tsig_client_principal | default('') | length > 0
+        kea_ddns_gss_tsig_kinit_principal | default('') | length > 0
     fail_msg: >-
-      The GSS-TSIG TGT refresh timer needs kea_ddns_gss_tsig_kinit_principal,
-      a non-empty global client principal, or one common per-server client
-      principal. Set an explicit kinit principal when servers use different
+      The GSS-TSIG TGT refresh timer needs kea_ddns_gss_tsig_kinit_principal
+      or one common per-server client principal. A global client principal
+      does not replace an explicit kinit principal when servers use different
       client principals.
     quiet: true
 

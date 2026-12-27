@@ -50,6 +50,7 @@
           - "'FILE:/tmp/kea-ddns.ccache' in (integration_rendered.results[0].content | b64decode)"
           - "'ReadWritePaths=/tmp' in (integration_rendered.results[1].content | b64decode)"
           - "'PrivateTmp=yes' not in (integration_rendered.results[1].content | b64decode)"
+        quiet: true
 
     - name: Run the kinit refresh unit
       ansible.builtin.command:
@@ -92,6 +93,7 @@
     - name: Assert the expected principal obtained a TGT
       ansible.builtin.assert:
         that: "'kea-ddns@EXAMPLE.COM' in integration_klist.stdout"
+        quiet: true
 
     - name: Obtain a service ticket from the local KDC
       ansible.builtin.command:
@@ -178,3 +180,4 @@
           - integration_page.json[0].arguments.hosts[0]['hw-address'] == 'aa:bb:cc:dd:ee:01'
           - integration_page.json[0].arguments.hosts[0]['ip-address'] == '192.0.2.101'
           - integration_page.json[0].arguments.hosts[0].hostname == 'new01'
+        quiet: true

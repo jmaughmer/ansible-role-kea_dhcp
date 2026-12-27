@@ -42,13 +42,28 @@
     # (NM dns=none; cloud-init owns the file). Rewrite it from the lease.
     - name: Point resolv.conf at the labnet DNS from DHCP
       ansible.builtin.raw: |
+        backup=/etc/resolv.conf.molecule-backup
+        cp /etc/resolv.conf "$backup"
         gw=$(ip -4 route | awk '/default via/ {print $3; exit}')
-        test -n "$gw"
         dns=""
         for d in $(nmcli -t -f IP4.DNS device show eth0 | cut -d: -f2); do
-          [ "$d" = "$gw" ] && dns=$d
+          if [ -n "$d" ] && [ "$d" != "$gw" ]; then
+            dns=$d
+            break
+          fi
         done
-        printf 'nameserver %s\n' "${dns:-$gw}" > /etc/resolv.conf
+        if [ -z "$gw" ] || [ -z "$dns" ]; then
+          cp "$backup" /etc/resolv.conf
+          rm -f "$backup"
+          exit 1
+        fi
+        printf 'nameserver %s\n' "$dns" > /etc/resolv.conf
+        if ! getent hosts mirrors.almalinux.org >/dev/null 2>&1; then
+          cp "$backup" /etc/resolv.conf
+          rm -f "$backup"
+          exit 1
+        fi
+        rm -f "$backup"
       changed_when: true
 
     # The role's documented EL8 support path is ansible-core 2.16 with the
