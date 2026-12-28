@@ -10,6 +10,7 @@
 - API and HA CA path collisions are rejected, and stale `dhcp`/`dhcpv6` firewalld services are removed when their families are disabled.
 - SQL schema initialization now supplies `KEA_ADMIN_DB_PASSWORD` as well as the client password variables, so `kea-admin` no longer authenticates with an empty password.
 - DHCP configurations omit empty `client-classes` lists for Kea parsers that reject them (upstream issue #4453); non-empty PXE and user-defined classes are still rendered.
+- README: the DHCPv6 Cisco phone example now sets `always-send` on the `vendor-9` TFTP sub-option, without which Kea returns option 17 with no TFTP servers, and the DHCPv6 `ddns_tuning` example keeps a client's own name instead of using Kea's text dump of option 39. Inventories copied from either example need the same change.
 
 ### Upgrade notes (action needed)
 

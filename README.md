@@ -551,7 +551,7 @@ Classic TSIG keys (`kea_ddns_tsig_keys`) are supported for BIND-style servers. W
 
 ### Clients that send no hostname (IP phones, printers, IoT)
 
-Windows DHCP can only register a name the client sends, so devices such as Cisco IP phones, which often send neither the Hostname option (12 in DHCPv4, 24 in DHCPv6) nor the Client FQDN option (81 in DHCPv4, 39 in DHCPv6), never appear in DNS. Kea has two ways to name them, and both work for IPv6 as well as IPv4.
+Windows DHCP can only register a name the client sends, so devices such as Cisco IP phones, which often send neither the Hostname option (12, DHCPv4 only) nor the Client FQDN option (81 in DHCPv4, 39 in DHCPv6), never appear in DNS. Kea has two ways to name them, and both work for IPv6 as well as IPv4.
 
 **Generated names (the default).** With `kea_ddns_replace_client_name: when-not-present`, Kea makes up a name from the prefix and the leased address, so a phone at 10.0.20.15 is registered as `dhcp-10-0-20-15.corp.example.com`. The name follows the address, not the device. Change the prefix globally, or per subnet for a voice VLAN:
 
@@ -618,10 +618,10 @@ kea_dhcp6_subnets:
     ddns-qualifying-suffix: voice.corp.example.com.
     user-context:
       ddns-tuning:
-        hostname-expr: "ifelse(option[39].exists, option[39].text, concat('SEP', ucase(hexstring(substring(option[1].hex, -6, 6), ''))))"
+        hostname-expr: "ifelse(option[39].exists, '', concat('SEP', ucase(hexstring(substring(option[1].hex, -6, 6), ''))))"
 ```
 
-The same phone, MAC `00:1e:7a:12:34:56`, now gets its A and AAAA records under one name: `SEP001E7A123456.voice.corp.example.com`. Everything noted above applies here too; one addition: DUIDs that do not embed a MAC (DUID-EN, randomized DUIDs) still get a stable name, but it will not match the device's IPv4 name, so check the DUID types your phones send if they must match.
+The same phone, MAC `00:1e:7a:12:34:56`, now gets its A and AAAA records under one name: `SEP001E7A123456.voice.corp.example.com`. Everything noted above applies here too, with two additions. A client that sends its own name (option 39) keeps it, because the hook leaves the name alone when the expression returns an empty string; do not use `option[39].text` here, which is Kea's description of the whole option (`type=39(CLIENT_FQDN), flags: ...`), not the name. And DUIDs that do not embed a MAC (DUID-EN, randomized DUIDs) still get a stable name, but it will not match the device's IPv4 name, so check the DUID types your phones send if they must match.
 
 **Cisco phone options.** Option 150 (the CUCM TFTP server list) is not a standard option, so define it once and send it on the voice subnet. Option 66 (`tftp-server-name`) is the fallback some models use:
 
@@ -646,11 +646,11 @@ kea_dhcp6_subnets:
   - id: 20
     subnet: "2001:db8:20::/64"                        # the same voice VLAN as above
     option-data:
-      - { name: cisco-tftp, space: vendor-9, data: "2001:db8::10, 2001:db8::11" }
-      - { name: vendor-opts, data: "9" }              # option 17, carrying enterprise 9
+      - { name: cisco-tftp, space: vendor-9, data: "2001:db8::10, 2001:db8::11", always-send: true }
+      - { name: vendor-opts, data: "9", always-send: true }   # option 17, carrying enterprise 9
 ```
 
-Kea sends option 17 only to clients that ask for it; phones do request it in their Option Request Option, but add `always-send: true` to both entries if a model does not (a packet capture of the phone's SOLICIT/RENEW shows it). A CUCM-registered phone learns everything else from the configuration file it fetches over TFTP, so `dns-servers`, `sntp-servers` and the search list cover the rest; a SIP phone without CUCM can instead point at its call servers with the standard `sip-server-addr` (22) / `sip-server-dns` (21) options.
+Keep `always-send: true` on both entries. On the `cisco-tftp` sub-option it is required: a client can only request option 17 as a whole, and for vendors other than CableLabs (4491) Kea adds only the sub-options marked `always-send`, so without it a phone that requests option 17 gets an empty enterprise-9 option and no TFTP servers. On `vendor-opts` it covers models that do not list option 17 in their Option Request Option. The `9` is Cisco's enterprise number, not an option code: DHCPv6 option 9 is `relay-msg`, which relays use and which must not be configured. A CUCM-registered phone learns everything else from the configuration file it fetches over TFTP, so `dns-servers`, `sntp-servers` and the search list cover the rest; a SIP phone without CUCM can instead point at its call servers with the standard `sip-server-addr` (22) / `sip-server-dns` (21) options.
 
 Phones learn the voice VLAN from CDP or LLDP on the switch, not from DHCP, so a separate voice subnet keeps these options, the DNS suffix and longer lease times to phones only.
 
