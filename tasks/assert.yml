@@ -316,11 +316,13 @@
       - item.covered
     fail_msg: >-
       The {{ item.family }} subnet {{ item.subnet }} is not within any zone in
-      kea_ddns_reverse_domains. Kea matches DDNS updates to reverse zones by
-      prefix, so an address outside every configured zone of its family gets no
-      PTR record. Add the zone that contains the subnet: its name is the
-      subnet's network address in reverse order, one octet (IPv4) or one nibble
-      (IPv6) per label, e.g. 2620:11d:3001::/48 is
+      kea_ddns_reverse_domains, or is only partly covered by them. Kea matches
+      DDNS updates to reverse zones by prefix, so every address of the subnet
+      must lie inside a configured zone of its family or it gets no PTR record.
+      Add zones that together cover the whole subnet: one containing zone, such
+      as a /16 for a /23, or several narrower ones, such as both /24 zones for
+      a /23. A zone name is the network address in reverse order, one octet
+      (IPv4) or one nibble (IPv6) per label, e.g. 2620:11d:3001::/48 is
       1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.
     quiet: true
   loop: "{{ __kea_ddns_subnet_coverage }}"

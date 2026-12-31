@@ -47,6 +47,53 @@
               {{ ansible_failed_result.results | default([ansible_failed_result])
                  | map(attribute='msg') | join(' ') }}
 
+    # A /23 wider than one zone is accepted when both /24 zones cover it.
+    - name: A /23 covered by two /24 reverse zones passes every assert
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_ddns_enabled: true
+        kea_dhcp4_enabled: true
+        kea_dhcp4_interfaces: ["*"]
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.10.0.0/23 }
+        kea_ddns_forward_domains:
+          - { name: corp.example.com. }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+          - { name: 1.10.10.in-addr.arpa. }
+
+    - name: A /23 with only one /24 reverse zone fails the coverage assert
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_enabled: true
+            kea_dhcp4_enabled: true
+            kea_dhcp4_interfaces: ["*"]
+            kea_dhcp4_subnets:
+              - { id: 1, subnet: 10.10.0.0/23 }
+            kea_ddns_forward_domains:
+              - { name: corp.example.com. }
+            kea_ddns_reverse_domains:
+              - { name: 0.10.10.in-addr.arpa. }
+      rescue:
+        - name: The failure is the coverage assert, naming the partly covered subnet
+          ansible.builtin.assert:
+            that:
+              - "'is not within any zone' in msgs"
+              - "'partly covered' in msgs"
+              - "'10.10.0.0/23' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
     - name: A malformed zone name fails the format assert
       block:
         - name: Include the role's assert tasks

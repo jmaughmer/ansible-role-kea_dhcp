@@ -172,3 +172,175 @@
           Case G wrong:
           forward={{ __kea_ddns_bad_forward }} reverse={{ __kea_ddns_bad_reverse }}
         quiet: true
+
+    # A /23 is covered by the union of its two /24 zones.
+    - name: Case H - a /23 covered by both /24 zones
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.10.0.0/23 }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+          - { name: 1.10.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case H wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case I - a /23 with only one /24 zone is not covered
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.10.0.0/23 }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - not __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case I wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case J - a /23 with host bits set is covered by both /24 zones
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.10.1.5/23 }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+          - { name: 1.10.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case J wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    # 10.20.4.0/22 spans 10.20.4.0 - 10.20.7.255: four /24 zones in unsorted
+    # order, or the single containing /16 zone.
+    - name: Case K - a /22 covered by four /24 zones and by a /16 zone
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.20.4.0/22 }
+        kea_ddns_reverse_domains:
+          - { name: 6.20.10.in-addr.arpa. }
+          - { name: 4.20.10.in-addr.arpa. }
+          - { name: 7.20.10.in-addr.arpa. }
+          - { name: 5.20.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case K wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case K2 - a /22 is covered by the single containing /16 zone
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.20.4.0/22 }
+        kea_ddns_reverse_domains:
+          - { name: 20.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case K2 wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    # 2001:db8:1:4::/62 spans the four /64 zones 4, 5, 6 and 7 of the fourth
+    # hextet.
+    - name: Case L - a /62 covered by all four /64 zones
+      vars:
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8:1:4::/62" }
+        kea_ddns_reverse_domains:
+          - { name: "4.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+          - { name: "5.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+          - { name: "6.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+          - { name: "7.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case L wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case L2 - a /62 missing one of the four /64 zones is not covered
+      vars:
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8:1:4::/62" }
+        kea_ddns_reverse_domains:
+          - { name: "4.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+          - { name: "5.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+          - { name: "6.0.0.0.1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - not __kea_ddns_subnet_coverage[0].covered
+        fail_msg: "Case L2 wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    # Subnets with ddns-send-updates: false are skipped, both directly and
+    # when inherited from a parent shared network; a subnet that sets the key
+    # itself overrides the network's value.
+    - name: Case M - subnets with DDNS disabled are skipped
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.10.0.0/24, ddns-send-updates: false }
+          - { id: 2, subnet: 10.10.1.0/24 }
+        kea_dhcp4_shared_networks:
+          - name: shared
+            ddns-send-updates: false
+            subnet4:
+              - { id: 10, subnet: 10.10.2.0/24 }
+              - { id: 11, subnet: 10.10.3.0/24, ddns-send-updates: true }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+          - { name: 1.10.10.in-addr.arpa. }
+          - { name: 2.10.10.in-addr.arpa. }
+          - { name: 3.10.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 2
+          - (__kea_ddns_subnet_coverage | map(attribute='subnet') | list)
+            == ['10.10.1.0/24', '10.10.3.0/24']
+          - __kea_ddns_subnet_coverage | selectattr('covered') | list | length == 2
+        fail_msg: "Case M wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case N - a disabled family is skipped
+      vars:
+        kea_dhcp4_enabled: false
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.10.0.0/24 }
+        kea_ddns_reverse_domains:
+          - { name: 0.10.10.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 0
+        fail_msg: "Case N wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    # Format validation: octets are limited to 0-255, IPv6 zones to 32
+    # nibbles, and the suffixes match case-insensitively.
+    - name: Case O - octet and nibble limits, case-insensitive suffixes
+      vars:
+        kea_ddns_reverse_domains:
+          - { name: "256.0.192.in-addr.arpa." }                 # octet > 255
+          - { name: "1.2.3.4.5.in-addr.arpa." }                 # five labels
+          - { name: "2.0.192.IN-ADDR.ARPA." }                   # uppercase suffix
+          # 33 nibbles: one more than the 32 an IPv6 reverse zone allows.
+          - { name: "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa." }
+          # 32 nibbles: the longest valid IPv6 reverse zone.
+          - { name: "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa." }
+          - { name: "1.0.0.3.d.1.1.0.0.2.6.2.IP6.ARPA." }       # uppercase suffix
+        __kea_ddns_bad_reverse: >-
+          {{ kea_ddns_reverse_domains | map(attribute='name', default='')
+             | reject('match', __kea_ddns_v4_zone_pattern)
+             | reject('match', __kea_ddns_v6_zone_pattern) | list }}
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_bad_reverse | length == 3
+          - "'256.0.192.in-addr.arpa.' in __kea_ddns_bad_reverse"
+          - "'1.2.3.4.5.in-addr.arpa.' in __kea_ddns_bad_reverse"
+        fail_msg: "Case O wrong: {{ __kea_ddns_bad_reverse }}"
+        quiet: true
