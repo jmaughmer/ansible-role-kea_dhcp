@@ -14,7 +14,7 @@
       distribution_major_version: "8"
       fqdn: kea1.example.com
   tasks:
-    - name: Render DHCP configurations for each compatibility version
+    - name: Render DHCP configurations for each compatibility version  # noqa: no-relative-paths - offline test renders the role's own template
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../templates/kea-dhcp{{ item.family }}.conf.j2"
         dest: "{{ out_dir }}/dhcp{{ item.family }}-{{ item.version }}.conf"
@@ -49,7 +49,7 @@
         empty_v4: "{{ lookup('file', out_dir ~ '/dhcp4-2.5.0.conf') }}"
         empty_v6: "{{ lookup('file', out_dir ~ '/dhcp6-2.1.5.conf') }}"
 
-    - name: Render a non-empty DHCPv4 client class
+    - name: Render a non-empty DHCPv4 client class  # noqa: no-relative-paths - offline test renders the role's own template
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../templates/kea-dhcp4.conf.j2"
         dest: "{{ out_dir }}/dhcp4-with-class.conf"
@@ -112,7 +112,7 @@
       vars:
         new_v4: "{{ lookup('file', out_dir ~ '/dhcp4-2.5.0.conf') }}"
 
-    - name: Render DDNS with per-server principals and empty globals
+    - name: Render DDNS with per-server principals and empty globals  # noqa: no-relative-paths - offline test renders the role's own template
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../templates/kea-dhcp-ddns.conf.j2"
         dest: "{{ out_dir }}/ddns-per-server-principals.conf"
