@@ -11,6 +11,7 @@
 - SQL schema initialization now supplies `KEA_ADMIN_DB_PASSWORD` as well as the client password variables, so `kea-admin` no longer authenticates with an empty password.
 - DHCP configurations omit empty `client-classes` lists for Kea parsers that reject them (upstream issue #4453); non-empty PXE and user-defined classes are still rendered.
 - README: the DHCPv6 Cisco phone example now sets `always-send` on the `vendor-9` TFTP sub-option, without which Kea returns option 17 with no TFTP servers, and the DHCPv6 `ddns_tuning` example keeps a client's own name instead of using Kea's text dump of option 39. Inventories copied from either example need the same change.
+- The DDNS reverse-zone check accepts a subnet that several `kea_ddns_reverse_domains` zones cover together, such as a `/23` with both of its `/24` zones, and skips disabled families and subnets with `ddns-send-updates: false`. Zone names are checked more strictly: an IPv4 octet above 255 or an IPv6 zone of more than 32 nibbles now fails the run. The `in-addr.arpa.` and `ip6.arpa.` suffixes match in any case.
 
 ### Upgrade notes (action needed)
 
