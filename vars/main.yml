@@ -222,6 +222,9 @@ __kea_fapolicyd_files: >-
   {{ (['/usr/local/libexec/kea-phpipam-sync'] if kea_phpipam_sync_enabled | bool else [])
      + kea_fapolicyd_trusted_files }}
 
+# Where the role installs its own units.
+__kea_systemd_unit_dir: /etc/systemd/system
+
 # The GSS-TSIG TGT refresh timer is only meaningful with DDNS and GSS-TSIG enabled.
 __kea_ddns_kinit_timer: "{{ kea_ddns_enabled | bool and kea_ddns_gss_tsig_enabled | bool and kea_ddns_gss_tsig_kinit_timer_enabled | bool }}"
 __kea_ddns_gss_servers: "{{ kea_ddns_gss_tsig_servers if kea_ddns_gss_tsig_servers | length > 0 else kea_ddns_dns_servers }}"
@@ -247,10 +250,13 @@ __kea_ddns_v6_zone_pattern: '(?i)^([0-9a-f]\.){1,32}ip6\.arpa\.$'
 
 # Coverage of every subnet by the reverse zones of its own family: Kea's DDNS
 # matches an update to the reverse zone whose prefix contains the address, so
-# a subnet not fully covered by the configured zones of its family gets no
-# PTR record. One entry per subnet of an enabled family that has reverse
-# zones, each with the verdict. Subnets with ddns-send-updates: false are
-# skipped, including the value inherited from a parent shared network.
+# once any reverse zone is configured, an address outside all of them
+# matches nothing and D2 drops the whole update, A/AAAA record included. That
+# holds across families: IPv4 zones alone lose every DHCPv6 update. One entry
+# per subnet of an enabled family, each with the verdict; empty when there are
+# no reverse zones at all, which D2 accepts. Subnets with
+# ddns-send-updates: false are skipped, including the value inherited from a
+# parent shared network or kea_ddns_send_updates.
 #
 # Every zone is converted to a half-open integer interval [start, end):
 # 32-bit integers for IPv4, 128-bit ones for IPv6. A subnet wider than a
@@ -280,15 +286,17 @@ __kea_ddns_subnet_coverage: >-
   {%- endfor -%}
   {%- set v4_zones = v4_zones | sort -%}
   {%- set v6_zones = v6_zones | sort -%}
-  {%- if kea_dhcp4_enabled | default(true) | bool and v4_zones | length > 0 -%}
+  {%- set any_zones = (v4_zones | length + v6_zones | length) > 0 -%}
+  {%- set ddns_default = kea_ddns_send_updates | default(true) | bool -%}
+  {%- if kea_dhcp4_enabled | default(true) | bool and any_zones -%}
   {%-   set v4_subnets = [] -%}
   {%-   for s in kea_dhcp4_subnets -%}
   {%-     if s.subnet is defined -%}
-  {%-       set _ = v4_subnets.append({'subnet': s.subnet | string, 'ddns': s.get('ddns-send-updates', true)}) -%}
+  {%-       set _ = v4_subnets.append({'subnet': s.subnet | string, 'ddns': s.get('ddns-send-updates', ddns_default)}) -%}
   {%-     endif -%}
   {%-   endfor -%}
   {%-   for n in kea_dhcp4_shared_networks -%}
-  {%-     set net_ddns = n.get('ddns-send-updates', true) -%}
+  {%-     set net_ddns = n.get('ddns-send-updates', ddns_default) -%}
   {%-     for s in n.subnet4 | default([]) -%}
   {%-       if s.subnet is defined -%}
   {%-         set _ = v4_subnets.append({'subnet': s.subnet | string, 'ddns': s.get('ddns-send-updates', net_ddns)}) -%}
@@ -319,15 +327,15 @@ __kea_ddns_subnet_coverage: >-
   {%-     endif -%}
   {%-   endfor -%}
   {%- endif -%}
-  {%- if kea_dhcp6_enabled | default(true) | bool and v6_zones | length > 0 -%}
+  {%- if kea_dhcp6_enabled | default(true) | bool and any_zones -%}
   {%-   set v6_subnets = [] -%}
   {%-   for s in kea_dhcp6_subnets -%}
   {%-     if s.subnet is defined -%}
-  {%-       set _ = v6_subnets.append({'subnet': s.subnet | string, 'ddns': s.get('ddns-send-updates', true)}) -%}
+  {%-       set _ = v6_subnets.append({'subnet': s.subnet | string, 'ddns': s.get('ddns-send-updates', ddns_default)}) -%}
   {%-     endif -%}
   {%-   endfor -%}
   {%-   for n in kea_dhcp6_shared_networks -%}
-  {%-     set net_ddns = n.get('ddns-send-updates', true) -%}
+  {%-     set net_ddns = n.get('ddns-send-updates', ddns_default) -%}
   {%-     for s in n.subnet6 | default([]) -%}
   {%-       if s.subnet is defined -%}
   {%-         set _ = v6_subnets.append({'subnet': s.subnet | string, 'ddns': s.get('ddns-send-updates', net_ddns)}) -%}
@@ -365,4 +373,54 @@ __kea_ddns_subnet_coverage: >-
   {%-     endif -%}
   {%-   endfor -%}
   {%- endif -%}
+  {{ out }}
+
+# Subnets that send DDNS updates without a qualifying suffix of their own, from
+# their shared network or from kea_ddns_qualifying_suffix.
+__kea_ddns_unqualified_subnets: >-
+  {%- set out = [] -%}
+  {%- set families = [] -%}
+  {%- if kea_dhcp4_enabled | default(true) | bool -%}
+  {%-   set _ = families.append(['DHCPv4', kea_dhcp4_subnets, kea_dhcp4_shared_networks, 'subnet4']) -%}
+  {%- endif -%}
+  {%- if kea_dhcp6_enabled | default(true) | bool -%}
+  {%-   set _ = families.append(['DHCPv6', kea_dhcp6_subnets, kea_dhcp6_shared_networks, 'subnet6']) -%}
+  {%- endif -%}
+  {%- for family, subnets, networks, key in families -%}
+  {%-   for n in [{key: subnets}] + networks -%}
+  {%-     set net_ddns = n.get('ddns-send-updates', kea_ddns_send_updates | default(true)) -%}
+  {%-     set net_suffix = n.get('ddns-qualifying-suffix', kea_ddns_qualifying_suffix | default('')) -%}
+  {%-     for s in n.get(key, []) -%}
+  {%-       if s.get('ddns-send-updates', net_ddns) | bool and s.get('ddns-qualifying-suffix', net_suffix) | length == 0 -%}
+  {%-         set _ = out.append(family ~ ' ' ~ s.get('subnet', s.get('id', '?'))) -%}
+  {%-       endif -%}
+  {%-     endfor -%}
+  {%-   endfor -%}
+  {%- endfor -%}
+  {{ out }}
+
+# Global reservation lists that Kea would never look at, because global lookups
+# are off everywhere in that family.
+__kea_ignored_global_reservations: >-
+  {%- set out = [] -%}
+  {%- set families = [] -%}
+  {%- if kea_dhcp4_enabled | default(true) | bool and kea_dhcp4_reservations | length > 0 -%}
+  {%-   set _ = families.append(['kea_dhcp4_reservations', kea_dhcp4_subnets, kea_dhcp4_shared_networks, 'subnet4']) -%}
+  {%- endif -%}
+  {%- if kea_dhcp6_enabled | default(true) | bool and kea_dhcp6_reservations | length > 0 -%}
+  {%-   set _ = families.append(['kea_dhcp6_reservations', kea_dhcp6_subnets, kea_dhcp6_shared_networks, 'subnet6']) -%}
+  {%- endif -%}
+  {%- for name, subnets, networks, key in families -%}
+  {%-   set used = namespace(ok=kea_reservations_global | default(false) | bool) -%}
+  {%-   for n in [{key: subnets}] + networks -%}
+  {%-     for scope in [n] + n.get(key, []) -%}
+  {%-       if scope.get('reservations-global', false) | bool -%}
+  {%-         set used.ok = true -%}
+  {%-       endif -%}
+  {%-     endfor -%}
+  {%-   endfor -%}
+  {%-   if not used.ok -%}
+  {%-     set _ = out.append(name) -%}
+  {%-   endif -%}
+  {%- endfor -%}
   {{ out }}

@@ -9,6 +9,7 @@
   hosts: localhost
   gather_facts: false
   vars:
+    kea_ddns_qualifying_suffix: corp.example.com.
     # The platform assert reads these; localhost is not an EL host.
     ansible_facts:
       os_family: RedHat
@@ -177,3 +178,95 @@
           - { name: corp.example.com. }
         kea_ddns_reverse_domains:
           - { name: "1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa." }
+
+    - name: IPv4 reverse zones alone fail for a DHCPv6 subnet
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_enabled: true
+            kea_dhcp6_enabled: true
+            kea_dhcp6_interfaces: ["*"]
+            kea_dhcp6_subnets:
+              - { id: 1, subnet: "2001:db8:1::/64" }
+            kea_ddns_forward_domains:
+              - { name: corp.example.com. }
+            kea_ddns_reverse_domains:
+              - { name: 2.0.192.in-addr.arpa. }
+        - name: Fail when nothing was rejected
+          ansible.builtin.fail:
+            msg: the role accepted this configuration
+      rescue:
+        - name: The failure is the coverage assert
+          ansible.builtin.assert:
+            that: "'The DHCPv6 subnet 2001:db8:1::/64 is not within any zone' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: A sending subnet without a suffix fails
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_ddns_enabled: true
+            kea_ddns_qualifying_suffix: ""
+            kea_dhcp4_enabled: true
+            kea_dhcp4_interfaces: ["*"]
+            kea_dhcp4_subnets:
+              - { id: 1, subnet: 192.0.2.0/24 }
+            kea_ddns_forward_domains:
+              - { name: corp.example.com. }
+        - name: Fail when nothing was rejected
+          ansible.builtin.fail:
+            msg: the role accepted this configuration
+      rescue:
+        - name: The failure is the suffix assert, naming the subnet
+          ansible.builtin.assert:
+            that: "'without a qualifying suffix: DHCPv4 192.0.2.0/24' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: Global reservations without global lookups fail
+      block:
+        - name: Include the role's assert tasks
+          ansible.builtin.include_role:
+            name: ansible-role-kea_dhcp
+            tasks_from: assert
+          vars:
+            kea_dhcp4_enabled: true
+            kea_dhcp4_reservations:
+              - { hw-address: "aa:bb:cc:dd:ee:01", hostname: printer01 }
+        - name: Fail when nothing was rejected
+          ansible.builtin.fail:
+            msg: the role accepted this configuration
+      rescue:
+        - name: The failure is the global reservation assert
+          ansible.builtin.assert:
+            that: "'kea_dhcp4_reservations would be ignored' in msgs"
+            fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+            quiet: true
+          vars:
+            msgs: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | map(attribute='msg') | join(' ') }}
+
+    - name: Global reservations with global lookups pass
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: assert
+      vars:
+        kea_reservations_global: true
+        kea_dhcp4_reservations:
+          - { hw-address: "aa:bb:cc:dd:ee:01", hostname: printer01 }

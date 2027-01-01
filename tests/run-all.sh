@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The role's offline test suite: the DDNS zone and reverse-zone coverage
 # assertions, the role-level assert scenarios, database-schema password
-# handling, the conditional template rendering and the phpIPAM sync's
+# handling, the conditional template rendering, timer shutdown and the phpIPAM sync's
 # pagination/reconciliation guards. No lab, no collections,
 # no root: needs ansible-core (ansible-playbook) and python3 on PATH; override
 # the former with ANSIBLE_PLAYBOOK. Run from anywhere:
@@ -38,6 +38,9 @@ echo "== templates: conditional unit-file rendering =="
 
 echo "== config-render: Kea version compatibility =="
 "$playbook" "$here/config-render.yml" -e "out_dir=$tmp"
+
+echo "== service-timers: unwanted timers are stopped =="
+"$playbook" "$here/service-timers.yml" -e "out_dir=$tmp"
 
 echo "== runtime-facts: config-only API mode selection =="
 "$playbook" "$here/runtime-facts.yml" -e "out_dir=$tmp"

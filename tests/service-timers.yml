@@ -1,0 +1,58 @@
+---
+# tasks/services.yml with a fake systemctl: a timer whose feature is off is
+# stopped and disabled, and one that was never installed is left alone. Needs
+# ANSIBLE_ROLES_PATH, like role-asserts.yml, and -e out_dir=<scratch dir>.
+- name: Unwanted timers are stopped
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    systemctl_log: "{{ out_dir }}/systemctl.log"
+    ansible_facts:
+      distribution: Rocky
+      distribution_major_version: "9"
+      # As service_facts reports them: services only, no timers.
+      services:
+        kea-phpipam-sync.service: { name: kea-phpipam-sync.service, state: inactive }
+  environment:
+    PATH: "{{ playbook_dir }}/fake-bin:/usr/local/bin:/usr/bin:/bin"
+    SYSTEMCTL_LOG: "{{ systemctl_log }}"
+  tasks:
+    - name: Create an empty unit directory
+      ansible.builtin.file:
+        path: "{{ out_dir }}/units"
+        state: directory
+        mode: "0755"
+
+    - name: Install only the phpIPAM timer
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ out_dir }}/units/kea-phpipam-sync.timer"
+        mode: "0644"
+
+    - name: Run the real services tasks with the sync turned off
+      ansible.builtin.include_role:
+        name: ansible-role-kea_dhcp
+        tasks_from: services
+      vars:
+        __kea_systemd_unit_dir: "{{ out_dir }}/units"
+        __kea_enabled_services: []
+        __kea_all_services: []
+        kea_phpipam_sync_enabled: false
+        kea_ddns_enabled: false
+
+    - name: Read the recorded calls
+      ansible.builtin.slurp:
+        src: "{{ systemctl_log }}"
+      register: timer_calls
+
+    - name: Assert only the installed timer was stopped and disabled
+      ansible.builtin.assert:
+        that:
+          - calls is search('(?m)^stop .*kea-phpipam-sync[.]timer')
+          - calls is search('(?m)^disable .*kea-phpipam-sync[.]timer')
+          - "'kea-ddns-kinit' not in calls"
+        fail_msg: "Unexpected systemctl calls: {{ calls }}"
+        quiet: true
+      vars:
+        calls: "{{ timer_calls.content | b64decode }}"

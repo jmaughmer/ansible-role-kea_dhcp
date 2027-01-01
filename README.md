@@ -232,9 +232,21 @@ kea_dhcp6_subnets:
         ip-addresses: ["2001:db8:10::10"]
       - hw-address: "aa:bb:cc:dd:ee:03"
         prefixes: ["2001:db8:80:100::/56"]
-# Pin the server DUID so it survives reinstalls (and is stable in HA pairs).
-kea_dhcp6_server_id: { type: LLT, htype: 1, identifier: "aabbccddeeff", time: 0 }
+# Pin the server DUID so it survives reinstalls.
+kea_dhcp6_server_id: { type: LL, htype: 1, identifier: "aabbccddeeff" }
 ```
+
+Use the server's own MAC address as the `identifier`. Server DUIDs must be unique, so set this per host (`host_vars`), including on each HA node. With type `LLT`, also give a fixed, non-zero `time`: `time: 0` tells Kea to fill it in itself, so the DUID changes after a reinstall. Changing the DUID of a running server is safe but not free: clients renew with the old one, get no answer, and carry on through rebind.
+
+**Reservations by MAC address.** A DHCPv6 packet has no MAC field. Kea takes the address from a relay's client link-layer address option (79, RFC 6939) if there is one, then from the client's DUID, then from its link-local address. A DUID belongs to the whole host, not to one adapter, so a PC with wired and Wi-Fi adapters can show the same MAC on both, and an `hw-address` reservation (including those from the phpIPAM sync) can match the wrong one. To avoid that:
+
+- Turn on option 79 in the router's DHCPv6 relay, and have Kea trust nothing else:
+  ```yaml
+  kea_dhcp6_extra_config:
+    mac-sources: [client-link-addr-option]
+  ```
+  Clients on a directly attached network then have no MAC, and `hw-address` reservations do not match them.
+- Or reserve by `duid`, which identifies the host whichever adapter it uses.
 
 DHCPv6 cannot hand out a default gateway. Hosts learn their default route from the router advertisements (RAs) on the link. For clients to ask Kea for addresses at all, the router's RAs need the M (managed) flag, and the O (other configuration) flag if clients should fetch only DNS and other options. There is no domain-name option either. The `domain-search` list takes its place.
 
@@ -416,7 +428,7 @@ Run it by hand as root with `/usr/local/libexec/kea-phpipam-sync --dry-run -v`.
 | `kea_dhcp{4,6}_thread_pool_size` / `_packet_queue_size` | `null` | `null` uses ISC's recommended sizes for the lease backend (memfile 4/28 v4, MySQL 12/792, PostgreSQL 8/88 ...). |
 | `kea_cache_threshold` | `0.25` | Reuse a lease on renew without a backend write. |
 | `kea_dhcp{4,6}_host_reservation_identifiers` | `[hw-address, client-id]` / `[hw-address, duid]` | Fewer identifiers mean fewer lookups. |
-| `kea_reservations_global` / `_in_subnet` / `_out_of_pool` | `false` / `true` / `false` | Turn off lookups you don't need. `out_of_pool: true` is faster when every reservation is outside the pools. |
+| `kea_reservations_global` / `_in_subnet` / `_out_of_pool` | `false` / `true` / `false` | Turn off lookups you don't need. `kea_dhcp4_reservations` / `kea_dhcp6_reservations` need global lookups, and the role fails if they are off. `out_of_pool: true` is faster when every reservation is outside the pools. |
 | `kea_dhcp4_socket_type` | `raw` | `udp` is faster when every client is relayed. |
 | `kea_dhcp4_lease_database.lfc-interval` | `3600` | Lease file cleanup interval for memfile. |
 | `kea_sysctl_settings` | larger `rmem`/`wmem`, `netdev_max_backlog` | Absorbs bursts after an outage. Written to `/etc/sysctl.d/90-kea.conf`. |
@@ -442,7 +454,7 @@ Each architecture becomes a client class matched on option 93 (DHCPv4) or option
 
 ## Dynamic DNS with Microsoft DNS
 
-Windows clients send their name in the FQDN option (81 for v4, 39 for v6). Kea then asks `kea-dhcp-ddns` to update the A/AAAA and PTR records. The defaults match Windows DHCP's "Always dynamically update DNS records" setting. The server updates both records for the client, so the records belong to the DHCP service account, and Kea removes them when the lease expires.
+Windows clients send their name in the FQDN option (81 for v4, 39 for v6). Kea then asks `kea-dhcp-ddns` to update the A/AAAA and PTR records. The defaults follow Windows DHCP's "Always dynamically update DNS records" setting: the server updates both records for the client, and Kea removes them when the lease expires. Domain-joined Windows PCs also register themselves, so decide who owns their names: see [Windows clients](#windows-clients-that-register-themselves).
 
 ```yaml
 kea_ddns_enabled: true
@@ -456,7 +468,21 @@ kea_ddns_reverse_domains: [{ name: 10.0.10.in-addr.arpa. }]
 # kea_ddns_conflict_resolution_mode: no-check-without-dhcid
 ```
 
-For DHCPv6 clients (with `kea_dhcp6_enabled: true`), the same forward zone gets AAAA records. Add an `ip6.arpa` zone for the PTRs; its name is the prefix's nibbles in reverse order. The DNS servers can be reached over IPv6 as well:
+`kea_ddns_qualifying_suffix` completes short and generated names. Every subnet that sends updates needs one, here or as `ddns-qualifying-suffix` on the subnet or shared network, because a name without a domain matches no forward zone and Kea drops the whole update. The role fails when it is missing.
+
+**Who may update a name** is set by `kea_ddns_conflict_resolution_mode`:
+
+| Mode | Kea may update a name when | Use it for |
+|---|---|---|
+| `check-exists-with-dhcid` (default) | it is new, or has a DHCID record from any client | dual-stack hosts, and laptops that move between wired and Wi-Fi |
+| `check-with-dhcid` | it is new, or has this client's own DHCID record | networks with untrusted clients |
+| `no-check-without-dhcid`, `no-check-with-dhcid` | always | taking over existing records |
+
+A client usually has a different ID for IPv4 and IPv6 and for each adapter, so `check-with-dhcid` refuses the second record for the same name. The default allows it and still protects static records, which have no DHCID. The price is that any DHCP client can take over another client's name by sending it. On guest or other untrusted subnets, set `ddns-conflict-resolution-mode: check-with-dhcid`, or keep them out of DNS with `ddns-send-updates: false`. Kea before 2.5.0 has only an on/off switch, where both check modes behave like `check-with-dhcid`.
+
+**Lost updates.** Kea sends each update once. If `kea-dhcp-ddns` or the DNS server is down, it is lost. `kea_ddns_update_on_renew: true` (the default) sends it again at the next renewal, which also keeps records fresh where Windows DNS scavenging is on. It costs one DNS update per renewal; turn it off on very large networks without scavenging.
+
+For DHCPv6 clients (with `kea_dhcp6_enabled: true`), the same forward zone gets AAAA records. Add an `ip6.arpa` zone for the PTRs, which is required as soon as you list any reverse zone; its name is the prefix's nibbles in reverse order. The DNS servers can be reached over IPv6 as well:
 
 ```yaml
 kea_ddns_dns_servers:
@@ -473,13 +499,13 @@ kea_ddns_reverse_domains:
 
 Quote IPv6 addresses in YAML. Unquoted, an all-digit address such as `2001:0:0:0:0:0:0:53` is read as a base-60 number, and one ending in `::` breaks a `{ }` mapping.
 
-The reverse zones must together cover the whole subnet you serve: Kea matches each update to the reverse zone whose prefix covers the address, and writes the PTR at the address's full depth inside that zone. A `/48` zone entry therefore covers every `/64` (and any smaller prefix) within it — one entry is enough, no matter how many subnets you serve from the zone. A subnet wider than a single reverse-zone boundary is supported too, as long as the configured zones together span it completely: a `10.10.0.0/23` subnet, for example, is covered by both `0.10.10.in-addr.arpa.` and `1.10.10.in-addr.arpa.`, or by the single containing `10.in-addr.arpa.` / `10.10.in-addr.arpa.` zone, while either `/24` zone alone leaves half of it without PTR records. A subnet that falls outside the union of the reverse zones of its family gets no PTR record; the role fails at deploy time instead of letting the updates go nowhere, so check the zone names' prefixes against your `kea_dhcp4_subnets` / `kea_dhcp6_subnets` (2620:11d:3001:5000::/64 lives in the 2620:11d:3001::/48 zone `1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.`, not in `3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.`, which is 2620:11d:3003::/48). Subnets with `ddns-send-updates: false` are skipped by this check.
+The reverse zones must together cover the whole subnet you serve: Kea matches each update to the reverse zone whose prefix covers the address, and writes the PTR at the address's full depth inside that zone. A `/48` zone entry therefore covers every `/64` (and any smaller prefix) within it — one entry is enough, no matter how many subnets you serve from the zone. A subnet wider than a single reverse-zone boundary is supported too, as long as the configured zones together span it completely: a `10.10.0.0/23` subnet, for example, is covered by both `0.10.10.in-addr.arpa.` and `1.10.10.in-addr.arpa.`, or by the single containing `10.in-addr.arpa.` / `10.10.in-addr.arpa.` zone, while either `/24` zone alone leaves half of it uncovered. Once any reverse zone is listed, Kea drops the whole update for an address outside all of them, so the A or AAAA record is lost along with the PTR. This applies across families: with only `in-addr.arpa` zones, no DHCPv6 client gets an AAAA record. The role fails at deploy time instead of letting the updates go nowhere, so check the zone names' prefixes against your `kea_dhcp4_subnets` / `kea_dhcp6_subnets` (2620:11d:3001:5000::/64 lives in the 2620:11d:3001::/48 zone `1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.`, not in `3.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.`, which is 2620:11d:3003::/48). Subnets with `ddns-send-updates: false` are skipped by this check.
 
 **Zones set to "Nonsecure and secure"** work as shown above.
 
 **Zones set to "Secure only"**, the AD-integrated default, need GSS-TSIG:
 
-1. Create an AD service account, for example `kea-ddns`. Give it rights to update the zones, either through the zone ACL or by adding it to `DnsUpdateProxy`.
+1. Create an AD service account, for example `kea-ddns`. An ordinary domain user is enough: by default, any authenticated account may create records in a secure zone, and it then owns them. To change records that other accounts own, grant it rights in the zone's ACL. Do not add it to `DnsUpdateProxy`: records created by that group's members are left unsecured, so any other account can take them over.
 2. Export a keytab on a domain controller:
    ```powershell
    ktpass -princ kea-ddns@CORP.EXAMPLE.COM -mapuser CORP\kea-ddns -pass * `
@@ -528,7 +554,7 @@ The reverse zones must together cover the whole subnet you serve: Kea matches ea
    TGT in the cache. Without one, every update fails until someone runs
    `kinit` as the Kea user. The role therefore installs
    `kea-ddns-kinit.timer`, which runs `kinit -k -t <keytab> <client principal>`
-   as the Kea user every 6h (`kea_ddns_gss_tsig_kinit_interval`; off with
+   as the Kea user every hour (`kea_ddns_gss_tsig_kinit_interval`; off with
    `kea_ddns_gss_tsig_kinit_timer_enabled: false`, e.g. when something else
    keeps the cache fresh). The unit sets `KRB5CCNAME` to
    `kea_ddns_gss_tsig_credentials_cache`, so the renewal lands in the cache
@@ -542,12 +568,24 @@ The reverse zones must together cover the whole subnet you serve: Kea matches ea
    already carrying records owned by another principal — typically the host's
    own computer account, which registers its A/AAAA records itself. The
    service account can delete those records but not add alongside them. Pick
-   one owner per name: stop client self-registration (DHCP option 81 / GPO) so
-   Kea owns the records, or keep clients registering and leave those names out
-   of D2's scope. The DNS server's debug log states the refusal reason
-   verbatim when in doubt.
+   one owner per name, as described in the next section. The DNS server's debug
+   log states the refusal reason verbatim when in doubt.
 
 Classic TSIG keys (`kea_ddns_tsig_keys`) are supported for BIND-style servers. Windows DNS does not support them.
+
+### Windows clients that register themselves
+
+By default, Windows PCs register their own A, AAAA and PTR records even when the DHCP server does so too, and they overwrite records that are already there. In a "Secure only" zone the first to register a name owns it and the other is refused. Pick one owner:
+
+- **The PCs (recommended for domain members).** They keep their records current themselves, under their own computer accounts. Turn Kea's updates off for their subnets and let it register phones, printers and Linux hosts:
+  ```yaml
+  kea_dhcp4_subnets:
+    - id: 10
+      subnet: 10.0.10.0/24
+      ddns-send-updates: false      # domain PCs register themselves
+  ```
+  Linux hosts and other devices in those subnets then get no record from Kea either.
+- **Kea.** Stop the PCs from registering with the Group Policy setting *Computer Configuration > Administrative Templates > Network > DNS Client > Dynamic update* set to *Disabled*. Records the PCs already own stay theirs, so delete them, or grant the Kea account rights to them, before Kea can take over.
 
 ### Clients that send no hostname (IP phones, printers, IoT)
 
@@ -621,7 +659,7 @@ kea_dhcp6_subnets:
         hostname-expr: "ifelse(option[39].exists, '', concat('SEP', ucase(hexstring(substring(option[1].hex, -6, 6), ''))))"
 ```
 
-The same phone, MAC `00:1e:7a:12:34:56`, now gets its A and AAAA records under one name: `SEP001E7A123456.voice.corp.example.com`. Everything noted above applies here too, with two additions. A client that sends its own name (option 39) keeps it, because the hook leaves the name alone when the expression returns an empty string; do not use `option[39].text` here, which is Kea's description of the whole option (`type=39(CLIENT_FQDN), flags: ...`), not the name. And DUIDs that do not embed a MAC (DUID-EN, randomized DUIDs) still get a stable name, but it will not match the device's IPv4 name, so check the DUID types your phones send if they must match.
+The same phone, MAC `00:1e:7a:12:34:56`, now gets its A and AAAA records under one name: `SEP001E7A123456.voice.corp.example.com`. That relies on the default `kea_ddns_conflict_resolution_mode: check-exists-with-dhcid`; with `check-with-dhcid`, or on Kea before 2.5.0, the second record is refused unless the phone sends the same ID over both protocols. Everything noted above applies here too, with two additions. A client that sends its own name (option 39) keeps it, because the hook leaves the name alone when the expression returns an empty string; do not use `option[39].text` here, which is Kea's description of the whole option (`type=39(CLIENT_FQDN), flags: ...`), not the name. And DUIDs that do not embed a MAC (DUID-EN, randomized DUIDs) still get a stable name, but it will not match the device's IPv4 name, so check the DUID types your phones send if they must match.
 
 **Cisco phone options.** Option 150 (the CUCM TFTP server list) is not a standard option, so define it once and send it on the voice subnet. Option 66 (`tftp-server-name`) is the fallback some models use:
 
@@ -653,6 +691,32 @@ kea_dhcp6_subnets:
 Keep `always-send: true` on both entries. On the `cisco-tftp` sub-option it is required: a client can only request option 17 as a whole, and for vendors other than CableLabs (4491) Kea adds only the sub-options marked `always-send`, so without it a phone that requests option 17 gets an empty enterprise-9 option and no TFTP servers. On `vendor-opts` it covers models that do not list option 17 in their Option Request Option. The `9` is Cisco's enterprise number, not an option code: DHCPv6 option 9 is `relay-msg`, which relays use and which must not be configured. A CUCM-registered phone learns everything else from the configuration file it fetches over TFTP, so `dns-servers`, `sntp-servers` and the search list cover the rest; a SIP phone without CUCM can instead point at its call servers with the standard `sip-server-addr` (22) / `sip-server-dns` (21) options.
 
 Phones learn the voice VLAN from CDP or LLDP on the switch, not from DHCP, so a separate voice subnet keeps these options, the DNS suffix and longer lease times to phones only.
+
+### Cisco wireless access points and their clients
+
+A lightweight Cisco access point finds its wireless controller (WLC) from DHCP when the two are on different subnets. In DHCPv4 it expects option 43 in Cisco's own format: sub-option 241 (`0xf1`) with the controllers' management addresses. Option 43 means something different to every vendor, so send it only to access points, which identify themselves in option 60 as `Cisco AP ...`. DHCPv6 has a standard option for this, `capwap-ac-v6` (52):
+
+```yaml
+kea_dhcp4_option_def:                        # one list: add it to any phone options
+  - { name: wlc, code: 241, type: ipv4-address, array: true, space: cisco-ap }
+kea_dhcp4_client_classes:
+  - name: cisco-ap
+    test: "substring(option[60].hex, 0, 8) == 'Cisco AP'"
+    option-def:
+      - { name: vendor-encapsulated-options, code: 43, type: empty, encapsulate: cisco-ap }
+    option-data:
+      - { name: wlc, space: cisco-ap, data: "10.0.0.30, 10.0.0.31" }
+      - { name: vendor-encapsulated-options }
+kea_dhcp6_subnets:
+  - id: 30
+    subnet: "2001:db8:30::/64"                 # access point management VLAN
+    option-data:
+      - { name: capwap-ac-v6, data: "2001:db8::30, 2001:db8::31", always-send: true }
+```
+
+With two controllers the access point receives `f1 08 0a 00 00 1e 0a 00 00 1f`: the sub-option, its length (4 bytes per controller) and the addresses. Compare that with a packet capture if an access point does not join.
+
+Wireless clients need no special options, but they move between subnets and often ask for an address from the previous one. Where Kea is the only DHCP server, set `authoritative: true` on those subnets so that it refuses at once and the client starts over, instead of waiting for a timeout. See [Authoritative mode](#authoritative-mode).
 
 ## Firewall
 
@@ -688,7 +752,7 @@ When firewalld is running (`kea_firewalld_manage`, zone `kea_firewalld_zone`):
 **Configuration changes.** Configuration, password-file and HA changes reload the daemons. A reload sends SIGHUP through the units' `ExecReload`. Kea re-reads its files, keeps its in-memory leases, and HA keeps its state. Package upgrades, systemd drop-in changes, SELinux port changes and new certificates restart the affected daemons. In a cluster a restart makes HA resync with the partner, so:
 
 - Run plays with `serial: 1`, and wait for `ha-heartbeat` to report the normal state before the next node (see the example under [High availability](#high-availability)).
-- DHCP configuration changes normally reload `kea-dhcp4` and `kea-dhcp6`, preserving leases and HA state. `kea-dhcp-ddns` intentionally restarts instead: its GSS-TSIG hook consumes `client-keytab` and `credentials-cache` in `configure()` at process start, and a SIGHUP reload can leave the hook using stale credential setup. A restart briefly interrupts DDNS while the DHCP servers retry their NCRs.
+- DHCP configuration changes normally reload `kea-dhcp4` and `kea-dhcp6`, preserving leases and HA state. `kea-dhcp-ddns` intentionally restarts instead: its GSS-TSIG hook consumes `client-keytab` and `credentials-cache` in `configure()` at process start, and a SIGHUP reload can leave the hook using stale credential setup. DNS updates sent during the restart are lost, because the DHCP servers do not retry them; with `kea_ddns_update_on_renew` (the default) Kea sends them again at the next renewal.
 - With `kea_package_state: latest`, upgrade one node at a time, and read ISC's release notes first. HA peers should run the same Kea version except during the upgrade.
 
 **Health checks.** These commands go to a daemon's API (`:8004` for DHCPv4), or to kea-ctrl-agent with `"service": ["dhcp4"]`:

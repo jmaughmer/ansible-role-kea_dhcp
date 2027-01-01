@@ -616,10 +616,10 @@ argument_specs:
         default: ""
       kea_ddns_update_on_renew:
         type: bool
-        default: false
+        default: true
       kea_ddns_conflict_resolution_mode:
         type: str
-        default: check-with-dhcid
+        default: check-exists-with-dhcid
       kea_ddns_ttl_percent:
         type: int
       kea_hostname_char_set:
@@ -689,7 +689,7 @@ argument_specs:
         default: true
       kea_ddns_gss_tsig_kinit_interval:
         type: str
-        default: 6h
+        default: 1h
       kea_ddns_gss_tsig_kinit_principal:
         type: str
         default: ""
