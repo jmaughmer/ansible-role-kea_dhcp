@@ -9,6 +9,8 @@ permissions:
   contents: read
 
 jobs:
+  # Needs no collections, so a Galaxy or GitHub collection problem in the lint
+  # job cannot stop these tests from running.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -23,10 +25,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "ansible-core>=2.20,<2.21" "ansible-lint>=26,<27" "yamllint>=1.37,<2"
-
-      - name: Install Ansible collections
-        run: ansible-galaxy collection install ansible.posix community.general community.crypto community.mysql ansible.mysql
+          python -m pip install "ansible-core>=2.20,<2.21" "yamllint>=1.37,<2"
 
       - name: Run offline regression tests
         run: tests/run-all.sh
@@ -34,8 +33,40 @@ jobs:
       - name: Check YAML lint
         run: yamllint .
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the role
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lint dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ansible-core>=2.20,<2.21" "ansible-lint>=26,<27"
+
+      # From GitHub at fixed commits, not from Galaxy, so a Galaxy outage does
+      # not fail the build and a moved tag cannot change what runs here.
+      - name: Install Ansible collections
+        run: |
+          install_collection() {
+            dir="$HOME/.ansible/collections/ansible_collections/${1/.//}"
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth 1 "https://github.com/ansible-collections/$1" "$2"
+            git -C "$dir" checkout -q FETCH_HEAD
+          }
+          install_collection ansible.posix e98d9a0756458be1ac710988498000973889075c      # 2.2.2
+          install_collection community.general cc761228a823927e5e9e85a6d8b0683aa0269ddd  # 14.1.0
+          install_collection community.crypto 91f6ba4ba0ad5947d54fbe9dbe0873efb92a58e0   # 3.7.0
+
+      # --offline: use the collections above instead of installing
+      # requirements.yml from Galaxy.
       - name: Run Ansible lint
-        run: ansible-lint
+        run: ansible-lint --offline
 
       - name: Check Molecule syntax
         run: |

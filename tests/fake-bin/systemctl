@@ -1,0 +1,9 @@
+#!/bin/sh
+# Record the calls made by the real services tasks; every unit looks active
+# and enabled.
+printf '%s\n' "$*" >> "${SYSTEMCTL_LOG:?}"
+case "$1" in
+  show) printf 'LoadState=loaded\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\n' ;;
+  is-enabled) printf 'enabled\n' ;;
+esac
+exit 0

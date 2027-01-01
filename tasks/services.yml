@@ -29,15 +29,6 @@
     daemon_reload: true
   when: kea_phpipam_sync_enabled | bool
 
-- name: Disable the phpIPAM sync timer when not wanted
-  ansible.builtin.systemd:
-    name: kea-phpipam-sync.timer
-    state: stopped
-    enabled: false
-  when:
-    - not (kea_phpipam_sync_enabled | bool)
-    - (ansible_facts.services | default({}))['kea-phpipam-sync.timer'] is defined
-
 - name: Enable the GSS-TSIG TGT refresh timer
   ansible.builtin.systemd:
     name: kea-ddns-kinit.timer
@@ -46,11 +37,26 @@
     daemon_reload: true
   when: __kea_ddns_kinit_timer | bool
 
-- name: Disable the GSS-TSIG TGT refresh timer when not wanted
+# service_facts lists only .service units, never timers, so look for the unit
+# files instead.
+- name: Look for installed timers
+  ansible.builtin.stat:
+    path: "{{ __kea_systemd_unit_dir }}/{{ item.name }}"
+  loop:
+    - { name: kea-phpipam-sync.timer, wanted: "{{ kea_phpipam_sync_enabled | bool }}" }
+    - { name: kea-ddns-kinit.timer, wanted: "{{ __kea_ddns_kinit_timer | bool }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  register: __kea_timer_units
+
+- name: Disable timers that are not wanted
   ansible.builtin.systemd:
-    name: kea-ddns-kinit.timer
+    name: "{{ item.item.name }}"
     state: stopped
     enabled: false
+  loop: "{{ __kea_timer_units.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
   when:
-    - not (__kea_ddns_kinit_timer | bool)
-    - (ansible_facts.services | default({}))['kea-ddns-kinit.timer'] is defined
+    - item.stat.exists
+    - not (item.item.wanted | bool)

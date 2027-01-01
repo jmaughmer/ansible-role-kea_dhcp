@@ -317,17 +317,46 @@
     fail_msg: >-
       The {{ item.family }} subnet {{ item.subnet }} is not within any zone in
       kea_ddns_reverse_domains, or is only partly covered by them. Kea matches
-      DDNS updates to reverse zones by prefix, so every address of the subnet
-      must lie inside a configured zone of its family or it gets no PTR record.
+      DDNS updates to reverse zones by prefix, and once any reverse zone is
+      configured it drops the whole update, A/AAAA record included, for an
+      address outside all of them. So every address of the subnet must lie
+      inside a configured zone of its family.
       Add zones that together cover the whole subnet: one containing zone, such
       as a /16 for a /23, or several narrower ones, such as both /24 zones for
       a /23. A zone name is the network address in reverse order, one octet
       (IPv4) or one nibble (IPv6) per label, e.g. 2620:11d:3001::/48 is
-      1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa.
+      1.0.0.3.d.1.1.0.0.2.6.2.ip6.arpa. To keep the subnet out of DNS instead,
+      set ddns-send-updates: false on it.
     quiet: true
   loop: "{{ __kea_ddns_subnet_coverage }}"
   loop_control:
     label: "{{ item.family }} {{ item.subnet }}"
+
+- name: Assert DDNS names can be qualified
+  when:
+    - kea_ddns_enabled | bool
+    - kea_ddns_forward_domains | length > 0
+  ansible.builtin.assert:
+    that: __kea_ddns_unqualified_subnets | length == 0
+    fail_msg: >-
+      These subnets send DDNS updates without a qualifying suffix:
+      {{ __kea_ddns_unqualified_subnets | join(', ') }}. Short and generated
+      names then match no zone in kea_ddns_forward_domains, and Kea drops the
+      whole update. Set kea_ddns_qualifying_suffix (e.g. corp.example.com.), or
+      ddns-qualifying-suffix on the subnet or shared network; names that are
+      already fully qualified are not changed by it. Use
+      ddns-send-updates: false for subnets that should stay out of DNS.
+    quiet: true
+
+- name: Assert global reservations are looked up
+  ansible.builtin.assert:
+    that: __kea_ignored_global_reservations | length == 0
+    fail_msg: >-
+      {{ __kea_ignored_global_reservations | join(' and ') }} would be ignored:
+      Kea reads global reservations only when kea_reservations_global is true,
+      or 'reservations-global' is true on a subnet or shared network. Turn that
+      on, or move the reservations into their subnets.
+    quiet: true
 
 - name: Assert Kerberos realm is set when managing krb5.conf
   ansible.builtin.assert:

@@ -309,8 +309,9 @@
   # corrected client-keytab, the reload handler ran, and gss_acquire_cred
   # kept failing until the daemon was restarted. D2 holds no leases and has
   # no HA partners, so the reload rationale used for dhcp4/dhcp6 (keep
-  # leases and HA state) does not apply here; a restart costs only a brief
-  # gap in which NCRs are retried by the DHCP servers.
+  # leases and HA state) does not apply here. Updates queued in D2 or sent
+  # during the gap are lost, because the DHCP servers do not retry NCRs;
+  # kea_ddns_update_on_renew sends them again at the next renewal.
   notify: Restart kea-dhcp-ddns
 
 - name: Configure kea-ctrl-agent

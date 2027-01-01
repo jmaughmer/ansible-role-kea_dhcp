@@ -1,7 +1,7 @@
 ---
 # Unit tests for the DDNS zone-name and reverse-zone coverage variables in
-# vars/main.yml (__kea_ddns_fwd/v4/v6_zone_pattern, __kea_ddns_subnet_coverage).
-# They exercise the Jinja directly, with no Kea, lab or collections:
+# vars/main.yml (__kea_ddns_fwd/v4/v6_zone_pattern, __kea_ddns_subnet_coverage),
+# and for the DDNS suffix and global reservation checks. They exercise the Jinja directly, with no Kea, lab or collections:
 #   ansible-playbook tests/unit-ddns-zones.yml
 - name: Unit-test the DDNS zone and coverage assertions
   hosts: localhost
@@ -15,6 +15,8 @@
     kea_dhcp4_shared_networks: []
     kea_dhcp6_subnets: []
     kea_dhcp6_shared_networks: []
+    kea_dhcp4_reservations: []
+    kea_dhcp6_reservations: []
     kea_ddns_forward_domains: []
     kea_ddns_reverse_domains: []
   tasks:
@@ -107,7 +109,9 @@
         fail_msg: "Case D2 wrong: {{ __kea_ddns_subnet_coverage }}"
         quiet: true
 
-    - name: Case E - a family without reverse zones is skipped
+    # Kea drops the whole update, AAAA included, when reverse zones exist but
+    # none matches, so IPv4 zones alone do not excuse an IPv6 subnet.
+    - name: Case E - a family without reverse zones is uncovered when the other has some
       vars:
         kea_dhcp6_subnets:
           - { id: 1, subnet: "2620:11d:3001:5000::/64" }
@@ -115,8 +119,50 @@
           - { name: 2.0.192.in-addr.arpa. }                 # v4 zone only
       ansible.builtin.assert:
         that:
-          - __kea_ddns_subnet_coverage | length == 0
+          - __kea_ddns_subnet_coverage | length == 1
+          - not __kea_ddns_subnet_coverage[0].covered
+          - __kea_ddns_subnet_coverage[0].family == 'DHCPv6'
         fail_msg: "Case E wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case E2 - an IPv4 subnet is uncovered when only IPv6 zones exist
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 192.0.2.0/24 }
+        kea_ddns_reverse_domains:
+          - { name: 8.b.d.0.1.0.0.2.ip6.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | length == 1
+          - not __kea_ddns_subnet_coverage[0].covered
+          - __kea_ddns_subnet_coverage[0].family == 'DHCPv4'
+        fail_msg: "Case E2 wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case E3 - no reverse zones at all needs no coverage
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 192.0.2.0/24 }
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8:1::/64" }
+      ansible.builtin.assert:
+        that: __kea_ddns_subnet_coverage | length == 0
+        fail_msg: "Case E3 wrong: {{ __kea_ddns_subnet_coverage }}"
+        quiet: true
+
+    - name: Case E4 - updates turned off globally are inherited by subnets
+      vars:
+        kea_ddns_send_updates: false
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 192.0.2.0/24 }
+          - { id: 2, subnet: 198.51.100.0/24, ddns-send-updates: true }
+        kea_ddns_reverse_domains:
+          - { name: 2.0.192.in-addr.arpa. }
+      ansible.builtin.assert:
+        that:
+          - __kea_ddns_subnet_coverage | map(attribute='subnet') | list == ['198.51.100.0/24']
+          - __kea_ddns_unqualified_subnets == ['DHCPv4 198.51.100.0/24']
+        fail_msg: "Case E4 wrong: {{ __kea_ddns_subnet_coverage }} {{ __kea_ddns_unqualified_subnets }}"
         quiet: true
 
     - name: Case F - malformed zone names are rejected by the format check
@@ -343,4 +389,63 @@
           - "'256.0.192.in-addr.arpa.' in __kea_ddns_bad_reverse"
           - "'1.2.3.4.5.in-addr.arpa.' in __kea_ddns_bad_reverse"
         fail_msg: "Case O wrong: {{ __kea_ddns_bad_reverse }}"
+        quiet: true
+
+    - name: Case P - suffixes are inherited, and only sending subnets need one
+      vars:
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.1.0.0/24 }
+          - { id: 2, subnet: 10.2.0.0/24, ddns-qualifying-suffix: a.example.com. }
+          - { id: 3, subnet: 10.3.0.0/24, ddns-send-updates: false }
+        kea_dhcp6_shared_networks:
+          - name: named
+            ddns-qualifying-suffix: b.example.com.
+            subnet6:
+              - { id: 10, subnet: "2001:db8:1::/64" }
+              - { id: 11, subnet: "2001:db8:2::/64", ddns-qualifying-suffix: "" }
+          - name: silent
+            ddns-send-updates: false
+            subnet6:
+              - { id: 12, subnet: "2001:db8:3::/64" }
+              - { id: 13, subnet: "2001:db8:4::/64", ddns-send-updates: true }
+      ansible.builtin.assert:
+        that:
+          - >-
+            __kea_ddns_unqualified_subnets ==
+            ['DHCPv4 10.1.0.0/24', 'DHCPv6 2001:db8:2::/64', 'DHCPv6 2001:db8:4::/64']
+        fail_msg: "Case P wrong: {{ __kea_ddns_unqualified_subnets }}"
+        quiet: true
+
+    - name: Case P2 - a global suffix covers every subnet
+      vars:
+        kea_ddns_qualifying_suffix: corp.example.com.
+        kea_dhcp4_subnets:
+          - { id: 1, subnet: 10.1.0.0/24 }
+        kea_dhcp6_subnets:
+          - { id: 1, subnet: "2001:db8:1::/64" }
+      ansible.builtin.assert:
+        that: __kea_ddns_unqualified_subnets | length == 0
+        fail_msg: "Case P2 wrong: {{ __kea_ddns_unqualified_subnets }}"
+        quiet: true
+
+    - name: Case Q - global reservations without global lookups are reported
+      vars:
+        kea_dhcp4_reservations: [{ hw-address: "aa:bb:cc:dd:ee:01", hostname: a }]
+        kea_dhcp6_reservations: [{ duid: "00:03:00:01:aa:bb:cc:dd:ee:02", hostname: b }]
+        kea_dhcp6_shared_networks:
+          - name: shared
+            subnet6:
+              - { id: 1, subnet: "2001:db8:1::/64", reservations-global: true }
+      ansible.builtin.assert:
+        that: __kea_ignored_global_reservations == ['kea_dhcp4_reservations']
+        fail_msg: "Case Q wrong: {{ __kea_ignored_global_reservations }}"
+        quiet: true
+
+    - name: Case Q2 - global lookups, or a disabled family, silence the report
+      vars:
+        kea_reservations_global: true
+        kea_dhcp4_reservations: [{ hw-address: "aa:bb:cc:dd:ee:01", hostname: a }]
+      ansible.builtin.assert:
+        that: __kea_ignored_global_reservations | length == 0
+        fail_msg: "Case Q2 wrong: {{ __kea_ignored_global_reservations }}"
         quiet: true

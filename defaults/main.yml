@@ -169,7 +169,9 @@ kea_dhcp6_client_classes: []
 #     offer-lifetime: 60
 kea_dhcp4_subnets: []
 kea_dhcp4_shared_networks: []
-# Global (not subnet-scoped) reservations.
+# Global (not subnet-scoped) reservations. Kea ignores them unless
+# kea_reservations_global (or 'reservations-global' on a subnet or shared
+# network) is true, so the role fails when they are set without it.
 kea_dhcp4_reservations: []
 
 # kea_dhcp6_subnets:
@@ -571,13 +573,27 @@ kea_ddns_override_no_update: true
 # never | always | when-present | when-not-present
 kea_ddns_replace_client_name: when-not-present
 kea_ddns_generated_prefix: dhcp
+# Domain appended to short and generated names. Required, here or per subnet
+# or shared network, when updates go to a forward zone: an unqualified name
+# matches no zone, and Kea drops the whole update.
 kea_ddns_qualifying_suffix: ""
-kea_ddns_update_on_renew: false
-# check-with-dhcid (RFC 4703, Windows DNS supports DHCID records) |
-# no-check-with-dhcid | check-exists-with-dhcid | no-check-without-dhcid.
-# Use no-check-without-dhcid when taking over records created by Windows
-# DHCP or by clients themselves.
-kea_ddns_conflict_resolution_mode: check-with-dhcid
+# Send the update again on every renewal. Kea does not retry a lost update, so
+# this is what repairs one, and it keeps records from ageing out under Windows
+# DNS scavenging. Costs one DNS update per renewal.
+kea_ddns_update_on_renew: true
+# check-exists-with-dhcid: only names that carry a DHCID record can be
+#   updated, which protects static records. One name can hold a host's A and
+#   AAAA records and follow it between wired and Wi-Fi, where its client ID
+#   differs. Any DHCP client can therefore also take over another's name.
+# check-with-dhcid (RFC 4703): only the client ID that created a name can
+#   update it. Use it where clients are not trusted; a dual-stack host then
+#   usually gets records for one address family only.
+# no-check-without-dhcid: overwrite anything. Use it to take over records
+#   created by Windows DHCP or by clients themselves.
+# no-check-with-dhcid: overwrite anything and add a DHCID record.
+# Kea before 2.5.0 only has an on/off switch: both check modes then behave
+# like check-with-dhcid.
+kea_ddns_conflict_resolution_mode: check-exists-with-dhcid
 kea_ddns_ttl_percent: null
 kea_hostname_char_set: "[^A-Za-z0-9.-]"
 kea_hostname_char_replacement: "-"
@@ -644,11 +660,12 @@ kea_ddns_gss_tsig_ignore_bad_direction: true
 # AD tickets obtained from the keytab expire (Active Directory's default max
 # lifetime is 10h), and the hook's gss_acquire_cred does not fall back to the
 # keytab when the credential cache is empty or expired: it needs a live TGT in
-# the cache. A systemd timer renews it with kinit as the Kea user. Keep the
-# interval below the KDC's max ticket lifetime; 6h leaves margin under AD's 10h.
+# the cache. A systemd timer renews it with kinit as the Kea user. A failed
+# run is not retried before the next interval, so keep the interval well below
+# the KDC's max ticket lifetime: 1h survives hours of failures under AD's 10h.
 kea_ddns_gss_tsig_kinit_timer_enabled: true
-# systemd time period (e.g. 6h, 3600s).
-kea_ddns_gss_tsig_kinit_interval: 6h
+# systemd time period (e.g. 1h, 3600s).
+kea_ddns_gss_tsig_kinit_interval: 1h
 # Principal kinit authenticates as. Empty uses the global client principal,
 # or the common per-server principal when all servers agree. Multiple
 # per-server client principals require this variable to be set explicitly.

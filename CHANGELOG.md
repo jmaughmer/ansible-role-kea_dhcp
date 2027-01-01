@@ -12,9 +12,19 @@
 - DHCP configurations omit empty `client-classes` lists for Kea parsers that reject them (upstream issue #4453); non-empty PXE and user-defined classes are still rendered.
 - README: the DHCPv6 Cisco phone example now sets `always-send` on the `vendor-9` TFTP sub-option, without which Kea returns option 17 with no TFTP servers, and the DHCPv6 `ddns_tuning` example keeps a client's own name instead of using Kea's text dump of option 39. Inventories copied from either example need the same change.
 - The DDNS reverse-zone check accepts a subnet that several `kea_ddns_reverse_domains` zones cover together, such as a `/23` with both of its `/24` zones, and skips disabled families and subnets with `ddns-send-updates: false`. Zone names are checked more strictly: an IPv4 octet above 255 or an IPv6 zone of more than 32 nibbles now fails the run. The `in-addr.arpa.` and `ip6.arpa.` suffixes match in any case.
+- Turning `kea_phpipam_sync_enabled` off now stops and disables the sync timer. It used to keep running, adding and deleting reservations.
+- The Kerberos ticket for GSS-TSIG is refreshed every hour instead of every 6 (`kea_ddns_gss_tsig_kinit_interval`), so a failed refresh no longer lets an AD ticket expire.
+- README: the `kea-ddns` account must not be in `DnsUpdateProxy`, which leaves its records unsecured; Windows PCs register themselves unless a policy stops them; the server DUID example is now really fixed; DHCPv6 reservations by MAC can match the wrong adapter; new example for Cisco access points.
+- CI runs the offline tests without any collections and installs the lint job's collections from pinned GitHub commits, so an Ansible Galaxy outage no longer stops it.
 
 ### Upgrade notes (action needed)
 
+- **DNS settings that silently lose records now fail the run.** Each check skips subnets with `ddns-send-updates: false`.
+  - Once `kea_ddns_reverse_domains` has any zone, every subnet needs one, in both families. With only `in-addr.arpa` zones, Kea dropped DHCPv6 updates entirely, AAAA records included.
+  - With forward zones, every subnet needs `kea_ddns_qualifying_suffix` or its own `ddns-qualifying-suffix`.
+- **Global reservations need `kea_reservations_global: true`.** `kea_dhcp4_reservations` and `kea_dhcp6_reservations` were ignored without it; now the role fails.
+- **`kea_ddns_conflict_resolution_mode` defaults to `check-exists-with-dhcid`** instead of `check-with-dhcid`, so a host can have A and AAAA records, and wired and Wi-Fi leases, under one name. Any DHCP client can now also take over a name that another client registered. Set `check-with-dhcid` to keep the old behaviour, globally or as `ddns-conflict-resolution-mode` on untrusted subnets.
+- **`kea_ddns_update_on_renew` defaults to `true`** instead of `false`, which repairs lost updates and keeps records from being scavenged. Expect one DNS update per renewal.
 - **TLS certificates and keys come from `ssl_certificates`,** the list the Apache, phpIPAM and MariaDB roles also read. It replaces `kea_api_tls_cert_content`, `kea_api_tls_key_content`, `kea_ha_tls_cert_content`, `kea_ha_tls_key_content` and the `kea_ctrl_agent_tls_cert_content` and `_key_content` names. A run that still sets one of them fails and says so. CAs stay in `kea_api_tls_ca_content` and `kea_ha_tls_ca_content`. Files you put at `kea_api_tls_cert_file` and `kea_api_tls_key_file` yourself keep working while the list is empty.
 - **API endpoints move off kea-ctrl-agent on Kea 2.7.2 and newer.** ISC deprecated kea-ctrl-agent, and with the default `kea_api_mode: auto` each daemon now serves the REST API itself:
 
@@ -79,7 +89,7 @@
 - The `default` scenario runs `kea_sysctl_manage: true` (the role's default), and `verify.yml` asserts the values in `/etc/sysctl.d/90-kea.conf`.
 - GSS-TSIG against Microsoft DNS:
   - `kea_ddns_gss_tsig_ignore_bad_direction` (default `true`): Microsoft DNS answers updates with a signature strict direction verification rejects, so the hook reports `RESP_CORRUPT` instead of the server's real verdict. On Kea 3.2 and newer the role renders `ignore-bad-direction: true`; older Kea has no such parameter and the role leaves it out.
-  - `kea-ddns-kinit.service` / `.timer` refresh the hook's Kerberos ticket every 6h by default (`kea_ddns_gss_tsig_kinit_timer_enabled`, `kea_ddns_gss_tsig_kinit_interval`): AD tickets obtained from the keytab expire, and the hook does not fall back to the keytab when the credential cache is empty or expired.
+  - `kea-ddns-kinit.service` / `.timer` refresh the hook's Kerberos ticket every hour by default (`kea_ddns_gss_tsig_kinit_timer_enabled`, `kea_ddns_gss_tsig_kinit_interval`): AD tickets obtained from the keytab expire, and the hook does not fall back to the keytab when the credential cache is empty or expired.
 
 ### Fixed
 
